@@ -1,5 +1,7 @@
 # zterm
 
+[Rust + GTK4 预览版](rust/README.md) 可独立构建和安装，使用单独的 `zterm-rust` 启动命令。原有的 `zterm` 命令和 deb 安装包继续使用 Python 版本。
+
 zterm 项目的应用显示名为 **zTerm**，是基于 Python、GTK 3 和 VTE 的独立终端应用，支持本地终端与按服务器分组的 SSH 会话。
 
 [下载 deb 安装包](https://github.com/zhou411X/zterm/releases/latest) · [更新记录](CHANGELOG.md) · [GPL-3.0 许可证](LICENSE)
