@@ -8,3 +8,4 @@ WORK_STATUS.txt
 core
 core.*
 dist/
+rust/target/

@@ -64,7 +64,7 @@ Homepage: https://github.com/zhou411X/zterm
 Description: zTerm terminal with grouped SSH sessions
  Independent local and SSH terminal with a collapsible server sidebar,
  per-server session tabs, SFTP file transfers, diagnostic logs,
- configurable fonts, fourteen named color themes and image backgrounds.
+ configurable fonts, thirty named color themes and image backgrounds.
 CONTROL
 # dpkg records root ownership; the staging directory remains user-owned.
 install -d "$source_dir/dist"
