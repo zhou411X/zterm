@@ -300,6 +300,139 @@ pub fn themes() -> BTreeMap<String, Theme> {
     serde_json::from_str(include_str!("../assets/themes.json")).expect("valid built-in themes")
 }
 
+fn parse_rgb(color: &str) -> (u8, u8, u8) {
+    let hex = color.strip_prefix('#').unwrap_or(color);
+    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0);
+    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0);
+    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0);
+    (r, g, b)
+}
+
+pub fn blend_colors(background: &str, foreground: &str, amount: f64) -> String {
+    let (br, bg, bb) = parse_rgb(background);
+    let (fr, fg, fb) = parse_rgb(foreground);
+    let mix = |b: u8, f: u8| -> u8 {
+        (f64::from(b) + (f64::from(f) - f64::from(b)) * amount)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", mix(br, fr), mix(bg, fg), mix(bb, fb))
+}
+
+pub fn relative_luminance(color: &str) -> f64 {
+    let (r, g, b) = parse_rgb(color);
+    let channel = |v: u8| -> f64 {
+        let s = f64::from(v) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+pub fn is_dark_color(color: &str) -> bool {
+    relative_luminance(color) < 0.35
+}
+
+pub fn contrast_ratio(first: &str, second: &str) -> f64 {
+    let (l1, l2) = (relative_luminance(first), relative_luminance(second));
+    let (darker, lighter) = if l1 < l2 { (l1, l2) } else { (l2, l1) };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceColors {
+    pub background: String,
+    pub foreground: String,
+    pub crust: String,
+    pub surface: String,
+    pub elevated: String,
+    pub hover: String,
+    pub border_subtle: String,
+    pub border: String,
+    pub subtext: String,
+    pub selection: String,
+    pub accent: String,
+    pub accent_fg: String,
+}
+
+pub fn interface_colors(settings: &Appearance) -> Option<InterfaceColors> {
+    let name = if settings.interface_theme == "follow-terminal" {
+        settings.theme.as_str()
+    } else {
+        settings.interface_theme.as_str()
+    };
+    if name == "system" {
+        return None;
+    }
+    let theme = themes().remove(name)?;
+    let background = theme.background;
+    let foreground = if name == "gnome-green-on-black" {
+        "#d0d0d0".to_owned()
+    } else {
+        theme.foreground
+    };
+    let accent = if name == "ubuntu-default" {
+        "#e95420".to_owned()
+    } else if name == "gnome-green-on-black" {
+        "#00af00".to_owned()
+    } else if matches!(name, "gnome-gray-on-black" | "gnome-white-on-black") {
+        theme.palette[12].clone()
+    } else {
+        theme.accent.unwrap_or_else(|| theme.palette[4].clone())
+    };
+    let accent_fg = if contrast_ratio("#ffffff", &accent) >= contrast_ratio("#141413", &accent) {
+        "#ffffff".to_owned()
+    } else {
+        "#141413".to_owned()
+    };
+    let dark = is_dark_color(&background);
+    let crust = if dark {
+        blend_colors(&background, "#000000", 0.22)
+    } else {
+        blend_colors(&background, &foreground, 0.035)
+    };
+    let surface = blend_colors(&background, &foreground, 0.06);
+    let (elevated, hover, border_subtle, border) = if dark {
+        (
+            blend_colors(&background, &foreground, 0.10),
+            blend_colors(&background, &foreground, 0.15),
+            blend_colors(&background, &foreground, 0.14),
+            blend_colors(&background, &foreground, 0.24),
+        )
+    } else {
+        let elevated = if relative_luminance(&background) > 0.92 {
+            blend_colors(&background, &foreground, 0.04)
+        } else {
+            blend_colors(&background, "#ffffff", 0.65)
+        };
+        (
+            elevated,
+            blend_colors(&background, &foreground, 0.10),
+            blend_colors(&background, &foreground, 0.12),
+            blend_colors(&background, &foreground, 0.22),
+        )
+    };
+    let subtext = blend_colors(&background, &foreground, 0.66);
+    let selection = blend_colors(&background, &accent, 0.24);
+    Some(InterfaceColors {
+        background,
+        foreground,
+        crust,
+        surface,
+        elevated,
+        hover,
+        border_subtle,
+        border,
+        subtext,
+        selection,
+        accent,
+        accent_fg,
+    })
+}
+
 pub fn terminal_palette(name: &str) -> Vec<String> {
     let Some(theme) = themes().remove(name) else {
         return Vec::new();

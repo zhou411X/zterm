@@ -1,12 +1,17 @@
-use crate::model::{terminal_palette, themes, Appearance};
+use crate::model::{
+    blend_colors, contrast_ratio, interface_colors, is_dark_color, terminal_palette, themes,
+    Appearance, Theme,
+};
 use gtk::gdk;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::f64::consts::PI;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use vte::prelude::*;
 
 fn rgba(value: &str) -> gdk::RGBA {
@@ -33,52 +38,27 @@ pub fn apply_terminal(term: &vte::Terminal, settings: &Appearance) {
     term.set_color_cursor_foreground(Some(&rgba(&settings.background)));
 }
 
-fn blend(background: &str, foreground: &str, amount: f64) -> String {
-    let bg = rgba(background);
-    let fg = rgba(foreground);
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        ((f64::from(bg.red()) + f64::from(fg.red() - bg.red()) * amount) * 255.0).round() as u8,
-        ((f64::from(bg.green()) + f64::from(fg.green() - bg.green()) * amount) * 255.0).round()
-            as u8,
-        ((f64::from(bg.blue()) + f64::from(fg.blue() - bg.blue()) * amount) * 255.0).round() as u8
-    )
-}
-
 pub fn css(settings: &Appearance) -> String {
     // GTK4 paints VTE's CSS background before its terminal content. The terminal
     // already draws its configured solid color; transparent modes reveal our image.
     const TERMINAL_CSS: &str =
         ".zterm vte-terminal, .zterm-ui vte-terminal { background: transparent; }";
-    let name = if settings.interface_theme == "follow-terminal" {
-        &settings.theme
-    } else {
-        &settings.interface_theme
-    };
-    if name == "system" {
+    let Some(colors) = interface_colors(settings) else {
         return TERMINAL_CSS.into();
-    }
-    let theme = themes().remove(name).expect("validated interface theme");
-    let foreground = if name == "gnome-green-on-black" {
-        "#d0d0d0"
-    } else {
-        &theme.foreground
-    };
-    let accent = if name == "ubuntu-default" {
-        "#e95420".to_owned()
-    } else if name == "gnome-green-on-black" {
-        "#00af00".to_owned()
-    } else {
-        theme.accent.unwrap_or_else(|| theme.palette[4].clone())
     };
     let pairs = [
-        ("@background", theme.background.clone()),
-        ("@foreground", foreground.to_owned()),
-        ("@surface", blend(&theme.background, foreground, 0.06)),
-        ("@hover", blend(&theme.background, foreground, 0.12)),
-        ("@border", blend(&theme.background, foreground, 0.25)),
-        ("@selection", blend(&theme.background, &accent, 0.25)),
-        ("@accent", accent),
+        ("@border_subtle", colors.border_subtle),
+        ("@accent_fg", colors.accent_fg),
+        ("@background", colors.background),
+        ("@foreground", colors.foreground),
+        ("@elevated", colors.elevated),
+        ("@selection", colors.selection),
+        ("@surface", colors.surface),
+        ("@subtext", colors.subtext),
+        ("@border", colors.border),
+        ("@crust", colors.crust),
+        ("@hover", colors.hover),
+        ("@accent", colors.accent),
         ("@opacity", settings.background_opacity.to_string()),
     ];
     let mut result = include_str!("../assets/style.css").to_owned();
@@ -92,6 +72,97 @@ pub fn css(settings: &Appearance) -> String {
     result.push_str(&dialog_css);
     result.push_str(TERMINAL_CSS);
     result
+}
+
+fn rounded_rect(cr: &gtk::cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
+    let r = radius.min(width / 2.0).min(height / 2.0);
+    cr.new_sub_path();
+    cr.arc(x + width - r, y + r, r, -PI / 2.0, 0.0);
+    cr.arc(x + width - r, y + height - r, r, 0.0, PI / 2.0);
+    cr.arc(x + r, y + height - r, r, PI / 2.0, PI);
+    cr.arc(x + r, y + r, r, PI, 1.5 * PI);
+    cr.close_path();
+}
+
+fn set_cairo_hex(cr: &gtk::cairo::Context, hex: &str) {
+    let c = rgba(hex);
+    cr.set_source_rgba(
+        f64::from(c.red()),
+        f64::from(c.green()),
+        f64::from(c.blue()),
+        f64::from(c.alpha()),
+    );
+}
+
+fn theme_swatch(theme: &Theme) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(62);
+    area.set_content_height(24);
+    let bg = theme.background.clone();
+    let fg = theme.foreground.clone();
+    let border = blend_colors(&theme.background, &theme.foreground, 0.28);
+    let dots = [
+        theme.palette[1].clone(),
+        theme.palette[2].clone(),
+        theme
+            .accent
+            .clone()
+            .unwrap_or_else(|| theme.palette[4].clone()),
+        theme.palette[3].clone(),
+    ];
+    area.set_draw_func(move |_, cr, width, height| {
+        let (w, h) = (f64::from(width), f64::from(height));
+        rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 5.0);
+        set_cairo_hex(cr, &bg);
+        let _ = cr.fill_preserve();
+        set_cairo_hex(cr, &border);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+        cr.select_font_face(
+            "Sans",
+            gtk::cairo::FontSlant::Normal,
+            gtk::cairo::FontWeight::Bold,
+        );
+        cr.set_font_size(10.5);
+        set_cairo_hex(cr, &fg);
+        if let Ok(extents) = cr.text_extents("Aa") {
+            cr.move_to(6.0, (h + extents.height()) / 2.0);
+            let _ = cr.show_text("Aa");
+        }
+        let start_x = w - 8.0 - (dots.len() as f64 - 1.0) * 7.5;
+        for (i, color) in dots.iter().enumerate() {
+            cr.arc(start_x + i as f64 * 7.5, h / 2.0, 2.7, 0.0, 2.0 * PI);
+            set_cairo_hex(cr, color);
+            let _ = cr.fill();
+        }
+    });
+    area
+}
+
+fn interface_swatch(state: Rc<RefCell<Option<(String, String, String)>>>) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_content_width(34);
+    area.set_content_height(24);
+    area.set_draw_func(move |_, cr, width, height| {
+        let (w, h) = (f64::from(width), f64::from(height));
+        let (surface, border, accent) = state.borrow().clone().unwrap_or_else(|| {
+            (
+                "#dddddd".to_owned(),
+                "#888888".to_owned(),
+                "#333333".to_owned(),
+            )
+        });
+        rounded_rect(cr, 0.5, 0.5, w - 1.0, h - 1.0, 5.0);
+        set_cairo_hex(cr, &surface);
+        let _ = cr.fill_preserve();
+        set_cairo_hex(cr, &border);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+        cr.arc(w / 2.0, h / 2.0, 5.0, 0.0, 2.0 * PI);
+        set_cairo_hex(cr, &accent);
+        let _ = cr.fill();
+    });
+    area
 }
 
 #[derive(Clone)]
@@ -369,8 +440,8 @@ pub fn dialog(
         .title("外观设置")
         .transient_for(parent)
         .modal(false)
-        .default_width(660)
-        .default_height(690)
+        .default_width(720)
+        .default_height(740)
         .build();
     if let Some(application) = parent.application() {
         window.set_application(Some(&application));
@@ -384,12 +455,15 @@ pub fn dialog(
     let preview_callback: Rc<dyn Fn(Appearance)> = Rc::new(on_preview);
     let save_callback: Rc<dyn Fn(Appearance)> = Rc::new(on_save);
     let saved = Rc::new(Cell::new(false));
+    let loading = Rc::new(Cell::new(false));
+    let blur_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    let last_blur_dispatch = Rc::new(Cell::new(Instant::now() - Duration::from_secs(1)));
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    root.set_margin_top(16);
-    root.set_margin_bottom(16);
-    root.set_margin_start(18);
-    root.set_margin_end(18);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    root.set_margin_top(14);
+    root.set_margin_bottom(14);
+    root.set_margin_start(16);
+    root.set_margin_end(16);
     window.set_child(Some(&root));
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_vexpand(true);
@@ -413,30 +487,170 @@ pub fn dialog(
     let font = gtk::FontButton::new();
     font.set_font(&value.borrow().font);
     colors.append(&form_row("字体与字号", &font));
-    let theme = gtk::ComboBoxText::new();
-    for (key, item) in themes() {
-        theme.append(Some(&key), &item.name);
+
+    // Visual ThemePicker: search + light/dark filter + color-swatch list
+    let all_themes = themes();
+    let light_count = all_themes
+        .values()
+        .filter(|t| !is_dark_color(&t.background))
+        .count();
+    let dark_count = all_themes.len() - light_count;
+    let picker_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let theme_search = gtk::SearchEntry::new();
+    theme_search.set_hexpand(true);
+    theme_search.set_placeholder_text(Some("搜索主题…"));
+    picker_bar.append(&theme_search);
+    let filter_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    filter_box.add_css_class("linked");
+    let filter_all = gtk::ToggleButton::with_label(&format!("全部 {}", all_themes.len()));
+    let filter_light = gtk::ToggleButton::with_label(&format!("浅色 {light_count}"));
+    let filter_dark = gtk::ToggleButton::with_label(&format!("深色 {dark_count}"));
+    filter_light.set_group(Some(&filter_all));
+    filter_dark.set_group(Some(&filter_all));
+    filter_all.set_active(true);
+    for btn in [&filter_all, &filter_light, &filter_dark] {
+        filter_box.append(btn);
     }
-    theme.set_active_id(Some(&value.borrow().theme));
-    colors.append(&form_row("终端配色", &theme));
+    picker_bar.append(&filter_box);
+    colors.append(&picker_bar);
+
+    let theme_list = gtk::ListBox::new();
+    theme_list.set_selection_mode(gtk::SelectionMode::Single);
+    theme_list.add_css_class("theme-picker-list");
+    let mut theme_rows: Vec<(String, String, bool, gtk::ListBoxRow)> = Vec::new();
+    let mut row_by_key: HashMap<String, gtk::ListBoxRow> = HashMap::new();
+    for (key, item) in &all_themes {
+        let dark = is_dark_color(&item.background);
+        let row = gtk::ListBoxRow::new();
+        row.set_widget_name(key);
+        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        hbox.set_margin_start(6);
+        hbox.set_margin_end(8);
+        hbox.set_margin_top(3);
+        hbox.set_margin_bottom(3);
+        hbox.append(&theme_swatch(item));
+        let title = gtk::Label::new(Some(&item.name));
+        title.set_xalign(0.0);
+        title.set_hexpand(true);
+        hbox.append(&title);
+        let badge = gtk::Label::new(Some(if dark { "深色" } else { "浅色" }));
+        badge.add_css_class("dim-label");
+        hbox.append(&badge);
+        row.set_child(Some(&hbox));
+        theme_list.append(&row);
+        row_by_key.insert(key.clone(), row.clone());
+        theme_rows.push((key.clone(), item.name.clone(), dark, row));
+    }
+    if let Some(initial_row) = row_by_key.get(&value.borrow().theme) {
+        theme_list.select_row(Some(initial_row));
+    }
+    let theme_scroll = gtk::ScrolledWindow::builder()
+        .child(&theme_list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(175)
+        .max_content_height(205)
+        .build();
+    theme_scroll.add_css_class("theme-picker-frame");
+    colors.append(&theme_scroll);
+    let theme_rows = Rc::new(theme_rows);
+    let row_by_key = Rc::new(row_by_key);
+
+    let filter_mode = Rc::new(Cell::new(0u8)); // 0=all, 1=light, 2=dark
+    let apply_theme_filter: Rc<dyn Fn()> = {
+        let theme_rows = theme_rows.clone();
+        let theme_search = theme_search.clone();
+        let filter_mode = filter_mode.clone();
+        Rc::new(move || {
+            let query = theme_search.text().trim().to_lowercase();
+            let mode = filter_mode.get();
+            for (key, name, dark, row) in theme_rows.iter() {
+                let mode_ok = match mode {
+                    1 => !*dark,
+                    2 => *dark,
+                    _ => true,
+                };
+                let query_ok = query.is_empty()
+                    || name.to_lowercase().contains(&query)
+                    || key.to_lowercase().contains(&query);
+                row.set_visible(mode_ok && query_ok);
+            }
+        })
+    };
+    {
+        let apply = apply_theme_filter.clone();
+        theme_search.connect_search_changed(move |_| apply());
+    }
+    for (btn, mode) in [
+        (&filter_all, 0u8),
+        (&filter_light, 1u8),
+        (&filter_dark, 2u8),
+    ] {
+        let apply = apply_theme_filter.clone();
+        let filter_mode = filter_mode.clone();
+        btn.connect_toggled(move |b| {
+            if b.is_active() {
+                filter_mode.set(mode);
+                apply();
+            }
+        });
+    }
+
+    let interface_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let interface = gtk::ComboBoxText::new();
-    interface.append(Some("follow-terminal"), "跟随终端配色");
+    interface.set_hexpand(true);
+    interface.append(Some("follow-terminal"), "跟随终端配色（推荐）");
     interface.append(Some("system"), "跟随系统外观");
-    for (key, item) in themes() {
-        interface.append(Some(&key), &item.name);
+    for (key, item) in &all_themes {
+        interface.append(Some(key), &item.name);
     }
     interface.set_active_id(Some(&value.borrow().interface_theme));
-    colors.append(&form_row("界面主题", &interface));
+    let swatch_state: Rc<RefCell<Option<(String, String, String)>>> = Rc::new(RefCell::new(None));
+    let iface_swatch = interface_swatch(swatch_state.clone());
+    interface_row.append(&interface);
+    interface_row.append(&iface_swatch);
+    colors.append(&form_row("界面主题", &interface_row));
+
+    let custom_colors = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let foreground = gtk::ColorButton::new();
     foreground.set_rgba(&rgba(&value.borrow().foreground));
-    colors.append(&form_row("文字颜色", &foreground));
     let background = gtk::ColorButton::new();
     background.set_rgba(&rgba(&value.borrow().background));
-    colors.append(&form_row("背景颜色", &background));
     let cursor = gtk::ColorButton::new();
     cursor.set_rgba(&rgba(&value.borrow().cursor));
-    colors.append(&form_row("光标颜色", &cursor));
+    for (caption, btn) in [
+        ("文字", &foreground),
+        ("背景", &background),
+        ("光标", &cursor),
+    ] {
+        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        pair.append(&gtk::Label::new(Some(caption)));
+        pair.append(btn);
+        custom_colors.append(&pair);
+    }
+    let reset_colors = gtk::Button::with_label("还原主题默认色");
+    reset_colors.set_tooltip_text(Some("仅恢复当前所选主题的文字、背景和光标颜色"));
+    let color_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    color_spacer.set_hexpand(true);
+    custom_colors.append(&color_spacer);
+    custom_colors.append(&reset_colors);
+    colors.append(&custom_colors);
 
+    let contrast_warning = gtk::Label::new(None);
+    contrast_warning.set_xalign(0.0);
+    contrast_warning.set_wrap(true);
+    contrast_warning.add_css_class("warning-label");
+    contrast_warning.set_visible(false);
+    colors.append(&contrast_warning);
+
+    let colors_hint = gtk::Label::new(Some(
+        "界面主题控制标题栏、侧栏、标签和底栏；自定义文字/背景色仅作用于终端内容区。",
+    ));
+    colors_hint.set_xalign(0.0);
+    colors_hint.set_wrap(true);
+    colors_hint.add_css_class("dim-label");
+    colors.append(&colors_hint);
+
+    // Background effects tab
     let image_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let choose_image = gtk::Button::with_label("选择图片…");
     choose_image.set_hexpand(true);
@@ -464,40 +678,93 @@ pub fn dialog(
         scale.set_draw_value(true);
         scale.set_digits(0);
     }
+    let bg_opts = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let image_on_terminal = gtk::CheckButton::with_label("背景图片同时应用到终端");
     image_on_terminal.set_active(value.borrow().background_on_terminal);
-    effects.append(&image_on_terminal);
-    let hint = gtk::Label::new(Some(
-        "下方实时预览背景图片、强度与毛玻璃效果；勾选后应用到终端会话。\n毛玻璃仅模糊图片，文字保持清晰。取消恢复原样，保存后应用到所有会话。",
+    image_on_terminal.set_hexpand(true);
+    let reset_background = gtk::Button::with_label("重置背景效果");
+    reset_background.set_tooltip_text(Some("仅清除背景图片并恢复默认不透明度与模糊度"));
+    bg_opts.append(&image_on_terminal);
+    bg_opts.append(&reset_background);
+    effects.append(&bg_opts);
+
+    let bg_hint = gtk::Label::new(Some(
+        "100% 为不透明；毛玻璃仅模糊背景图片，文字保持清晰，不会模糊桌面后方的窗口。",
     ));
-    hint.set_xalign(0.0);
-    hint.set_wrap(true);
-    hint.add_css_class("dim-label");
-    controls.append(&hint);
+    bg_hint.set_xalign(0.0);
+    bg_hint.set_wrap(true);
+    bg_hint.add_css_class("dim-label");
+    effects.append(&bg_hint);
+
+    let sync_image_controls: Rc<dyn Fn(&Appearance)> = {
+        let clear_image = clear_image.clone();
+        let image_opacity = image_opacity.clone();
+        let blur = blur.clone();
+        let image_on_terminal = image_on_terminal.clone();
+        Rc::new(move |settings: &Appearance| {
+            let has_image = !settings.background_image.is_empty();
+            clear_image.set_sensitive(has_image);
+            image_opacity.set_sensitive(has_image);
+            blur.set_sensitive(has_image);
+            image_on_terminal.set_sensitive(has_image);
+        })
+    };
+    sync_image_controls(&value.borrow());
+
+    // Live terminal preview header + enriched 16-color sample
+    let preview_header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let preview_title = gtk::Label::new(Some("实时预览"));
+    preview_title.add_css_class("section-heading");
+    preview_title.set_xalign(0.0);
+    preview_title.set_hexpand(true);
+    let preview_summary = gtk::Label::new(None);
+    preview_summary.add_css_class("dim-label");
+    preview_header.append(&preview_title);
+    preview_header.append(&preview_summary);
+    controls.append(&preview_header);
 
     let terminal = vte::Terminal::new();
     terminal.set_size(60, 5);
-    terminal.set_size_request(-1, 130);
+    terminal.set_size_request(-1, 145);
     terminal.set_vexpand(false);
     terminal.set_input_enabled(false);
     terminal.set_cursor_blink_mode(vte::CursorBlinkMode::Off);
-    terminal.feed(b"\xe7\xbb\x88\xe7\xab\xaf\xe9\xa2\x84\xe8\xa7\x88  AaBb 0123456789\r\n\x1b[32muser@workbench\x1b[0m:~$ ls\r\n\x1b[34mworkspace/\x1b[0m  \x1b[33mnotes.txt\x1b[0m\r\n$ ");
+    let mut sample = String::from(
+        "终端预览  AaBb 0123456789   \x1b[90m# comment\x1b[0m\r\n\
+         \x1b[32muser@workbench\x1b[0m:~$ ls\r\n\
+         \x1b[34mworkspace/\x1b[0m  \x1b[33mnotes.txt\x1b[0m  \
+         \x1b[31merror\x1b[0m  \x1b[35mconst\x1b[0m  \x1b[36m@tag\x1b[0m\r\n",
+    );
+    for i in 0..8 {
+        sample.push_str(&format!("\x1b[{}m  ", 40 + i));
+    }
+    sample.push_str("\x1b[0m ");
+    for i in 0..8 {
+        sample.push_str(&format!("\x1b[{}m  ", 100 + i));
+    }
+    sample.push_str("\x1b[0m\r\n$ ");
+    terminal.feed(sample.as_bytes());
     let preview_background = Background::new(&terminal, true);
+    preview_background.widget().add_css_class("preview-frame");
     controls.append(&preview_background.widget());
+
     let error = gtk::Label::new(None);
     error.set_xalign(0.0);
     error.set_wrap(true);
     error.add_css_class("error");
     root.append(&error);
+
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    actions.set_halign(gtk::Align::End);
     let defaults = gtk::Button::with_label("恢复默认");
+    let action_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    action_spacer.set_hexpand(true);
     let cancel = gtk::Button::with_label("取消");
     let save = gtk::Button::with_label("保存并应用");
     save.add_css_class("suggested-action");
-    for button in [&defaults, &cancel, &save] {
-        actions.append(button);
-    }
+    actions.append(&defaults);
+    actions.append(&action_spacer);
+    actions.append(&cancel);
+    actions.append(&save);
     root.append(&actions);
 
     let refresh: Rc<dyn Fn()> = {
@@ -506,19 +773,44 @@ pub fn dialog(
         let preview_background = preview_background.clone();
         let preview_callback = preview_callback.clone();
         let error = error.clone();
+        let preview_summary = preview_summary.clone();
+        let contrast_warning = contrast_warning.clone();
+        let swatch_state = swatch_state.clone();
+        let iface_swatch = iface_swatch.clone();
         Rc::new(move || {
             let settings = value.borrow().clone();
             render_preview(&terminal, &preview_background, &settings);
+            let theme_name = themes()
+                .get(&settings.theme)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| settings.theme.clone());
+            preview_summary.set_text(&format!("{theme_name} · {}", settings.font));
+            let ratio = contrast_ratio(&settings.foreground, &settings.background);
+            if ratio < 4.5 {
+                contrast_warning.set_text(&format!(
+                    "当前文字与背景对比度较低（{ratio:.1}:1），建议调整颜色以提高可读性。"
+                ));
+                contrast_warning.set_visible(true);
+            } else {
+                contrast_warning.set_visible(false);
+            }
+            *swatch_state.borrow_mut() =
+                interface_colors(&settings).map(|c| (c.surface, c.border, c.accent));
+            iface_swatch.queue_draw();
             preview_callback(settings);
             error.set_text(&preview_background.error());
         })
     };
-    render_preview(&terminal, &preview_background, &value.borrow());
+    refresh();
 
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
         font.connect_font_set(move |button| {
+            if loading.get() {
+                return;
+            }
             if let Some(font) = button.font() {
                 value.borrow_mut().font = font.to_string();
                 refresh();
@@ -528,32 +820,47 @@ pub fn dialog(
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
         let foreground = foreground.clone();
         let background = background.clone();
         let cursor = cursor.clone();
-        theme.connect_changed(move |combo| {
-            if let Some(name) = combo.active_id() {
-                let theme = themes()
-                    .remove(name.as_str())
-                    .expect("selected built-in theme");
-                {
-                    let mut settings = value.borrow_mut();
-                    settings.theme = name.to_string();
-                    settings.foreground = theme.foreground.clone();
-                    settings.background = theme.background.clone();
-                    settings.cursor = theme.cursor.clone();
-                }
-                foreground.set_rgba(&rgba(&theme.foreground));
-                background.set_rgba(&rgba(&theme.background));
-                cursor.set_rgba(&rgba(&theme.cursor));
-                refresh();
+        theme_list.connect_row_selected(move |_, row| {
+            if loading.get() {
+                return;
             }
+            let Some(row) = row else {
+                return;
+            };
+            let name = row.widget_name();
+            let Some(theme) = themes().remove(name.as_str()) else {
+                return;
+            };
+            {
+                let mut settings = value.borrow_mut();
+                if settings.theme == name.as_str() {
+                    return;
+                }
+                settings.theme = name.to_string();
+                settings.foreground = theme.foreground.clone();
+                settings.background = theme.background.clone();
+                settings.cursor = theme.cursor.clone();
+            }
+            loading.set(true);
+            foreground.set_rgba(&rgba(&theme.foreground));
+            background.set_rgba(&rgba(&theme.background));
+            cursor.set_rgba(&rgba(&theme.cursor));
+            loading.set(false);
+            refresh();
         });
     }
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
         interface.connect_changed(move |combo| {
+            if loading.get() {
+                return;
+            }
             if let Some(name) = combo.active_id() {
                 value.borrow_mut().interface_theme = name.to_string();
                 refresh();
@@ -563,7 +870,11 @@ pub fn dialog(
     for (button, field) in [(&foreground, 0), (&background, 1), (&cursor, 2)] {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
         button.connect_color_set(move |button| {
+            if loading.get() {
+                return;
+            }
             let color = color_hex(button.rgba());
             let mut settings = value.borrow_mut();
             match field {
@@ -575,15 +886,43 @@ pub fn dialog(
             refresh();
         });
     }
-    for (scale, field) in [(&opacity, 0), (&image_opacity, 1), (&blur, 2)] {
+    {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
+        let foreground = foreground.clone();
+        let background = background.clone();
+        let cursor = cursor.clone();
+        reset_colors.connect_clicked(move |_| {
+            let current_theme = value.borrow().theme.clone();
+            if let Some(theme) = themes().remove(&current_theme) {
+                loading.set(true);
+                {
+                    let mut settings = value.borrow_mut();
+                    settings.foreground = theme.foreground.clone();
+                    settings.background = theme.background.clone();
+                    settings.cursor = theme.cursor.clone();
+                }
+                foreground.set_rgba(&rgba(&theme.foreground));
+                background.set_rgba(&rgba(&theme.background));
+                cursor.set_rgba(&rgba(&theme.cursor));
+                loading.set(false);
+                refresh();
+            }
+        });
+    }
+    for (scale, field) in [(&opacity, 0), (&image_opacity, 1)] {
+        let value = value.clone();
+        let refresh = refresh.clone();
+        let loading = loading.clone();
         scale.connect_value_changed(move |scale| {
+            if loading.get() {
+                return;
+            }
             let mut settings = value.borrow_mut();
             match field {
                 0 => settings.background_opacity = scale.value() / 100.0,
-                1 => settings.background_image_opacity = scale.value() / 100.0,
-                _ => settings.background_blur = scale.value().round(),
+                _ => settings.background_image_opacity = scale.value() / 100.0,
             }
             drop(settings);
             refresh();
@@ -592,7 +931,44 @@ pub fn dialog(
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
+        let blur_timer = blur_timer.clone();
+        let last_blur_dispatch = last_blur_dispatch.clone();
+        blur.connect_value_changed(move |scale| {
+            if loading.get() {
+                return;
+            }
+            value.borrow_mut().background_blur = scale.value().round();
+            let now = Instant::now();
+            if blur_timer.borrow().is_none()
+                && now.duration_since(last_blur_dispatch.get()) >= Duration::from_millis(120)
+            {
+                last_blur_dispatch.set(now);
+                refresh();
+                return;
+            }
+            if let Some(id) = blur_timer.borrow_mut().take() {
+                id.remove();
+            }
+            let refresh_cb = refresh.clone();
+            let timer_ref = blur_timer.clone();
+            let last_ref = last_blur_dispatch.clone();
+            let id = glib::timeout_add_local_once(Duration::from_millis(100), move || {
+                *timer_ref.borrow_mut() = None;
+                last_ref.set(Instant::now());
+                refresh_cb();
+            });
+            *blur_timer.borrow_mut() = Some(id);
+        });
+    }
+    {
+        let value = value.clone();
+        let refresh = refresh.clone();
+        let loading = loading.clone();
         image_on_terminal.connect_toggled(move |button| {
+            if loading.get() {
+                return;
+            }
             value.borrow_mut().background_on_terminal = button.is_active();
             refresh();
         });
@@ -600,17 +976,60 @@ pub fn dialog(
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let sync_image_controls = sync_image_controls.clone();
         let image_name = image_name.clone();
+        let blur_timer = blur_timer.clone();
         clear_image.connect_clicked(move |_| {
+            if let Some(id) = blur_timer.borrow_mut().take() {
+                id.remove();
+            }
             value.borrow_mut().background_image.clear();
             image_name.set_text("");
+            sync_image_controls(&value.borrow());
+            refresh();
+        });
+    }
+    {
+        let defaults_value = Appearance::default();
+        let value = value.clone();
+        let refresh = refresh.clone();
+        let loading = loading.clone();
+        let sync_image_controls = sync_image_controls.clone();
+        let blur_timer = blur_timer.clone();
+        let opacity = opacity.clone();
+        let image_opacity = image_opacity.clone();
+        let blur = blur.clone();
+        let image_on_terminal = image_on_terminal.clone();
+        let image_name = image_name.clone();
+        reset_background.connect_clicked(move |_| {
+            if let Some(id) = blur_timer.borrow_mut().take() {
+                id.remove();
+            }
+            loading.set(true);
+            {
+                let mut settings = value.borrow_mut();
+                settings.background_image.clear();
+                settings.background_opacity = defaults_value.background_opacity;
+                settings.background_image_opacity = defaults_value.background_image_opacity;
+                settings.background_blur = defaults_value.background_blur;
+                settings.background_on_terminal = defaults_value.background_on_terminal;
+            }
+            image_name.set_text("");
+            opacity.set_value(defaults_value.background_opacity * 100.0);
+            image_opacity.set_value(defaults_value.background_image_opacity * 100.0);
+            blur.set_value(defaults_value.background_blur);
+            image_on_terminal.set_active(defaults_value.background_on_terminal);
+            sync_image_controls(&value.borrow());
+            loading.set(false);
             refresh();
         });
     }
     {
         let value = value.clone();
         let refresh = refresh.clone();
+        let sync_image_controls = sync_image_controls.clone();
         let image_name = image_name.clone();
+        let blur_timer = blur_timer.clone();
         let window = window.downgrade();
         let error = error.clone();
         choose_image.connect_clicked(move |_| {
@@ -632,7 +1051,9 @@ pub fn dialog(
                 .build();
             let value = value.clone();
             let refresh = refresh.clone();
+            let sync_image_controls = sync_image_controls.clone();
             let image_name = image_name.clone();
+            let blur_timer = blur_timer.clone();
             let error = error.clone();
             let owner = window.downgrade();
             chooser.open(Some(&window), None::<&gio::Cancellable>, move |result| {
@@ -642,9 +1063,13 @@ pub fn dialog(
                 match result {
                     Ok(file) => {
                         if let Some(path) = file.path() {
+                            if let Some(id) = blur_timer.borrow_mut().take() {
+                                id.remove();
+                            }
                             let name = path.to_string_lossy().into_owned();
                             value.borrow_mut().background_image = name.clone();
                             image_name.set_text(&name);
+                            sync_image_controls(&value.borrow());
                             refresh();
                         }
                     }
@@ -668,8 +1093,12 @@ pub fn dialog(
         let defaults_value = Appearance::default();
         let value = value.clone();
         let refresh = refresh.clone();
+        let loading = loading.clone();
+        let sync_image_controls = sync_image_controls.clone();
+        let blur_timer = blur_timer.clone();
         let font = font.clone();
-        let theme = theme.clone();
+        let theme_list = theme_list.clone();
+        let row_by_key = row_by_key.clone();
         let interface = interface.clone();
         let foreground = foreground.clone();
         let background = background.clone();
@@ -680,9 +1109,15 @@ pub fn dialog(
         let image_on_terminal = image_on_terminal.clone();
         let image_name = image_name.clone();
         defaults.connect_clicked(move |_| {
+            if let Some(id) = blur_timer.borrow_mut().take() {
+                id.remove();
+            }
+            loading.set(true);
             *value.borrow_mut() = defaults_value.clone();
             font.set_font(&defaults_value.font);
-            theme.set_active_id(Some(&defaults_value.theme));
+            if let Some(row) = row_by_key.get(&defaults_value.theme) {
+                theme_list.select_row(Some(row));
+            }
             interface.set_active_id(Some(&defaults_value.interface_theme));
             foreground.set_rgba(&rgba(&defaults_value.foreground));
             background.set_rgba(&rgba(&defaults_value.background));
@@ -692,6 +1127,8 @@ pub fn dialog(
             blur.set_value(defaults_value.background_blur);
             image_on_terminal.set_active(defaults_value.background_on_terminal);
             image_name.set_text("");
+            sync_image_controls(&defaults_value);
+            loading.set(false);
             refresh();
         });
     }
@@ -701,7 +1138,13 @@ pub fn dialog(
         let window = window.downgrade();
         let saved = saved.clone();
         let save_callback = save_callback.clone();
+        let blur_timer = blur_timer.clone();
+        let refresh = refresh.clone();
         save.connect_clicked(move |_| {
+            if let Some(id) = blur_timer.borrow_mut().take() {
+                id.remove();
+                refresh();
+            }
             let settings = value.borrow().clone();
             if preview_background.loading() {
                 error.set_text("正在处理背景图片…");
@@ -722,7 +1165,11 @@ pub fn dialog(
             }
         });
     }
+    let blur_timer_close = blur_timer.clone();
     window.connect_close_request(move |_| {
+        if let Some(id) = blur_timer_close.borrow_mut().take() {
+            id.remove();
+        }
         DIALOGS.with(|dialogs| {
             dialogs.borrow_mut().remove(&parent_id);
         });

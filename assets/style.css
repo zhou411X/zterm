@@ -1,33 +1,88 @@
 .zterm { background: @background; color: @foreground; }
 .zterm headerbar, .zterm .sidebar, .zterm .statusbar,
 .zterm popover > contents {
-  background: @surface; color: @foreground; border-color: @border;
+  background: @surface; color: @foreground; border-color: @border_subtle;
 }
 .zterm label { color: inherit; }
 .zterm .section-heading, .zterm .session-title, .zterm .server-name,
 .zterm .welcome-title { color: @foreground; font-weight: 700; }
-.zterm .dim-label { color: alpha(@foreground, 0.78); opacity: 1; }
-.zterm .sidebar { border-right: 1px solid @border; }
-.zterm .statusbar { border-top: 1px solid @border; padding: 6px 12px; }
+.zterm .dim-label { color: @subtext; opacity: 1; }
+.zterm .warning-label { color: @accent; font-weight: 600; }
+.zterm .sidebar { border-right: 1px solid @border_subtle; }
+.zterm .statusbar { border-top: 1px solid @border_subtle; padding: 6px 12px; }
 .zterm .navigation-sidebar, .zterm .navigation-sidebar row,
 .zterm .sessions, .zterm .sessions > header { background: transparent; color: @foreground; }
+.zterm .navigation-sidebar row { border-radius: 6px; margin: 1px 0; }
+.zterm .navigation-sidebar row:selected {
+  background: @selection; color: @foreground;
+  box-shadow: inset 3px 0 @accent;
+}
 .zterm .sessions > header tab { color: @foreground; padding: 5px 10px; }
 .zterm .sessions > header tab:checked { background: @selection; border-bottom: 2px solid @accent; }
 .zterm .appearance-tabs, .zterm .appearance-tabs > stack {
-  background: @background; color: @foreground; border-color: @border;
+  background: @background; color: @foreground; border-color: @border_subtle;
 }
-.zterm .appearance-tabs > header { background: @surface; border-color: @border; }
+.zterm .appearance-tabs > header { background: @surface; border-color: @border_subtle; }
+.zterm .appearance-tabs > header tab { color: @foreground; padding: 6px 14px; }
 .zterm .appearance-tabs > header tab:checked { background: @selection; border-bottom: 2px solid @accent; }
-.zterm button, .zterm entry, .zterm dropdown,
-.zterm spinbutton, .zterm scale trough {
-  background: @surface; color: @foreground; border-color: @border;
+.zterm button, .zterm entry, .zterm dropdown, .zterm combobox button,
+.zterm spinbutton {
+  background: @elevated; color: @foreground; border-color: @border;
   box-shadow: none;
 }
+.zterm button.flat { background: transparent; border-color: transparent; }
 .zterm button:hover, .zterm row:hover { background: @hover; }
 .zterm button:checked, .zterm row:selected { background: @selection; }
+.zterm button:disabled { opacity: 0.45; }
+.zterm button.suggested-action {
+  background: @accent; color: @accent_fg; border-color: @accent;
+}
+.zterm button.suggested-action:hover {
+  background: @accent; color: @accent_fg; opacity: 0.9;
+}
+.zterm button.suggested-action:disabled {
+  background: @surface; color: @subtext; border-color: @border_subtle;
+}
 .zterm button:focus-visible, .zterm entry:focus-visible { outline-color: @accent; }
-.zterm scale highlight, .zterm progressbar progress { background: @accent; }
-.zterm separator { background: @border; }
+.zterm entry:focus-within { border-color: @accent; }
+.zterm scale trough {
+  background: @crust; border: 1px solid @border; min-height: 6px; border-radius: 3px;
+}
+.zterm scale highlight {
+  background: @accent; border-color: @accent; min-height: 6px; border-radius: 3px;
+}
+.zterm scale slider {
+  background: @foreground; border: 1px solid @border; border-radius: 999px;
+  min-width: 16px; min-height: 16px; margin: -6px; padding: 0; box-shadow: none;
+}
+.zterm scale slider:hover { background: @accent; border-color: @accent; }
+.zterm scale:disabled { opacity: 0.45; }
+.zterm checkbutton check {
+  background: @elevated; border: 1px solid @border; border-radius: 3px;
+  color: @accent_fg;
+}
+.zterm checkbutton check:checked {
+  background: @accent; border-color: @accent; color: @accent_fg;
+}
+.zterm checkbutton:disabled { opacity: 0.45; }
+.zterm progressbar trough { background: @crust; border-radius: 3px; }
+.zterm progressbar progress { background: @accent; border-radius: 3px; }
+.zterm .theme-picker-frame {
+  background: @crust; border: 1px solid @border_subtle; border-radius: 6px;
+}
+.zterm .theme-picker-list { background: @crust; }
+.zterm .theme-picker-list row { padding: 4px 8px; border-radius: 4px; }
+.zterm .theme-picker-list row:selected {
+  background: @selection; color: @foreground;
+  box-shadow: inset 3px 0 @accent;
+}
+.zterm .preview-frame {
+  background: @crust; border: 1px solid @border; border-radius: 6px;
+}
+.zterm separator { background: @border_subtle; }
+.zterm scrollbar trough { background: @crust; }
+.zterm scrollbar slider { background: @border; border-radius: 4px; }
+.zterm scrollbar slider:hover { background: @accent; }
 .zterm.zterm-backdrop, .zterm.zterm-backdrop .sidebar,
 .zterm.zterm-backdrop .statusbar, .zterm.zterm-backdrop .sessions {
   background: transparent;

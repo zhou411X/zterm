@@ -1,9 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=zterm-r
+Name=zTerm
+Name[zh_CN]=zTerm
 Comment=Terminal and SSH workspace
-Exec=/usr/bin/zterm-r
-Icon=local.zterm.r
+Exec=/usr/bin/zterm
+Icon=local.zterm.App
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupNotify=true
+StartupWMClass=zterm

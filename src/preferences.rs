@@ -48,6 +48,13 @@ fn path() -> PathBuf {
     model::config_dir()
         .parent()
         .unwrap()
+        .join("zterm/preferences.json")
+}
+
+fn legacy_path() -> PathBuf {
+    model::config_dir()
+        .parent()
+        .unwrap()
         .join("zterm-r/preferences.json")
 }
 
@@ -74,7 +81,15 @@ impl Preferences {
     pub fn load() -> Result<Self, String> {
         let data = match std::fs::read(path()) {
             Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::read(legacy_path()) {
+                    Ok(data) => data,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        return Ok(Self::default())
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
             Err(e) => return Err(e.to_string()),
         };
         let mut value: Self = serde_json::from_slice(&data).map_err(|e| e.to_string())?;

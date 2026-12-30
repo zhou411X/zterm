@@ -83,22 +83,22 @@ impl FilePanel {
         let heading = label("文件", "section-heading");
         widget.append(&heading);
         let pathrow = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let up = icon("go-up-symbolic", "上一级目录");
+        let up = icon("zterm-arrow-up-symbolic", "上一级目录");
         let path = gtk::Entry::new();
         path.set_hexpand(true);
         path.set_placeholder_text(Some("远程目录"));
-        let refresh = icon("view-refresh-symbolic", "刷新文件列表");
+        let refresh = icon("zterm-refresh-symbolic", "刷新文件列表");
         pathrow.append(&up);
         pathrow.append(&path);
         pathrow.append(&refresh);
         widget.append(&pathrow);
         let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let upload = icon("document-send-symbolic", "上传文件");
-        let upload_dir = icon("folder-upload-symbolic", "上传目录");
-        let download = icon("folder-download-symbolic", "下载所选文件或目录");
-        let mkdir = icon("folder-new-symbolic", "新建目录");
-        let rename = icon("document-edit-symbolic", "重命名");
-        let delete = icon("user-trash-symbolic", "删除文件或空目录");
+        let upload = icon("zterm-upload-symbolic", "上传文件");
+        let upload_dir = icon("zterm-folder-up-symbolic", "上传目录");
+        let download = icon("zterm-download-symbolic", "下载所选文件或目录");
+        let mkdir = icon("zterm-folder-plus-symbolic", "新建目录");
+        let rename = icon("zterm-pencil-symbolic", "重命名");
+        let delete = icon("zterm-trash-symbolic", "删除文件或空目录");
         for b in [&upload, &upload_dir, &download, &mkdir, &rename, &delete] {
             tools.append(b);
         }
@@ -379,11 +379,11 @@ impl FilePanel {
                             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                             margins(&row, 6);
                             row.append(&gtk::Image::from_icon_name(if entry.is_symlink {
-                                "emblem-symbolic-link-symbolic"
+                                "zterm-link-symbolic"
                             } else if entry.is_dir {
-                                "folder-symbolic"
+                                "zterm-folder-symbolic"
                             } else {
-                                "text-x-generic-symbolic"
+                                "zterm-file-text-symbolic"
                             }));
                             let name = label(&entry.name, "body");
                             name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);

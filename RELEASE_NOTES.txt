@@ -1,3 +1,20 @@
+# zterm v0.5.0
+
+Rust + GTK4/VTE 正式成为主力版本，全面更名为 `zterm`（应用显示名 **zTerm**）。
+
+## 更新内容
+- 仓库、deb 包名、可执行文件、进程名（`zterm`）、应用标识（`local.zterm.App`）与桌面入口全面更名为 `zterm`；偏好设置迁移至 `~/.config/zterm/preferences.json`（自动向后兼容读取旧的 `zterm-r/preferences.json`），日志路径为 `~/.local/state/zterm/application.log`。
+- 重命名主题：`Ubuntu 默认` → `Ubuntu`、`浅黄背景黑字` → `浅黄黑字`。
+- 新增 **Claude Light / Dark**，以及 10 套社区高人气配色（Catppuccin Latte / Frappe / Macchiato / Mocha、Dracula、Kanagawa、Nord、One Dark、Rosé Pine / Dawn），共 42 套主题。
+- 参照 Catppuccin 色阶思路升级 `interface_colors()` 分级表面色（`crust / background / surface / elevated / hover / border_subtle / border / subtext / selection / accent / accent_fg`），补全深/浅色主题下的 GTK4 控件 CSS。
+- 内置 29 个统一 Phosphor Regular `-symbolic.svg` 图标，覆盖标题栏、设置菜单、侧栏、标签、搜索栏、底栏与 SFTP 文件面板，自动随主题变色。
+- 外观设置全面升级：可视化色卡选择器（搜索 + 全部/浅色/深色筛选）、界面主题实时色点指示器、低对比度提醒、分项重置（还原主题默认色 / 重置背景效果）、无图禁用背景控件、毛玻璃防抖、16 色 ANSI 预览条以及仅在修改字体时重置临时缩放。
+
+## 安装与验证
+- 发布安装包：`zterm_0.5.0_amd64.deb`，面向 Ubuntu 24.04 amd64，附 `SHA256SUMS`。
+- 安装或升级：`sudo apt install ./zterm_0.5.0_amd64.deb`；启动：`zterm`。
+- Release 构建与 16 项自动化测试全部通过（含 42 套主题、29 个符号图标注册与真实 PTY/SFTP/背景渲染验证）。
+
 # zterm-r v0.4.0
 
 - 新增终端搜索按钮和 Ctrl+Shift+F，支持滚动历史、当前匹配高亮、前后查找、环绕以及忽略大小写开关。

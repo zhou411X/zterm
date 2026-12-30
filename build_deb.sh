@@ -15,15 +15,18 @@ mkdir -p target dist
 build_dir=$(mktemp -d "$project_dir/target/deb.XXXXXX")
 trap 'rm -rf -- "$build_dir"' EXIT HUP INT TERM
 package_root="$build_dir/root"
-docs="$package_root/usr/share/doc/zterm-r"
+docs="$package_root/usr/share/doc/zterm"
 install -d "$package_root/DEBIAN" "$package_root/usr/bin" "$docs" \
     "$package_root/usr/share/applications" \
-    "$package_root/usr/share/icons/hicolor/scalable/apps" "$build_dir/debian"
-install -m 755 target/release/zterm-r "$package_root/usr/bin/zterm-r"
-install -m 644 packaging/local.zterm.r.desktop "$package_root/usr/share/applications/"
-install -m 644 workbench.svg "$package_root/usr/share/icons/hicolor/scalable/apps/local.zterm.r.svg"
+    "$package_root/usr/share/icons/hicolor/scalable/apps" \
+    "$package_root/usr/share/icons/hicolor/scalable/actions" "$build_dir/debian"
+install -m 755 target/release/zterm "$package_root/usr/bin/zterm"
+install -m 644 packaging/local.zterm.App.desktop "$package_root/usr/share/applications/"
+install -m 644 workbench.svg "$package_root/usr/share/icons/hicolor/scalable/apps/local.zterm.App.svg"
+install -m 644 assets/icons/hicolor/scalable/actions/*.svg \
+    "$package_root/usr/share/icons/hicolor/scalable/actions/"
 install -m 644 LICENSE "$docs/copyright"
-install -m 644 README.md THEME_SOURCES.txt "$docs/"
+install -m 644 README.md THEME_SOURCES.txt THIRD_PARTY_NOTICES.txt "$docs/"
 gzip -n -9 -c RELEASE_NOTES.txt > "$docs/changelog.gz"
 
 # Preserve license/notice files for the Rust dependencies linked into the binary.
@@ -53,20 +56,20 @@ for package in json.loads(metadata.read_text())["packages"]:
 PY
 
 cat > "$build_dir/debian/control" <<'CONTROL'
-Source: zterm-r
+Source: zterm
 Section: utils
 Priority: optional
 Maintainer: zhou411X <zhou411X@users.noreply.github.com>
 
-Package: zterm-r
+Package: zterm
 Architecture: any
 Description: Native GTK4 terminal and SSH workspace
 CONTROL
-depends=$(cd "$build_dir" && dpkg-shlibdeps -O -e"$package_root/usr/bin/zterm-r" | sed -n 's/^shlibs:Depends=//p')
+depends=$(cd "$build_dir" && dpkg-shlibdeps -O -e"$package_root/usr/bin/zterm" | sed -n 's/^shlibs:Depends=//p')
 test -n "$depends"
 installed_size=$(du -sk "$package_root/usr" | cut -f1)
 cat > "$package_root/DEBIAN/control" <<CONTROL
-Package: zterm-r
+Package: zterm
 Version: $version
 Architecture: $architecture
 Section: utils
@@ -75,12 +78,12 @@ Maintainer: zhou411X <zhou411X@users.noreply.github.com>
 Installed-Size: $installed_size
 Depends: $depends, openssh-client
 Recommends: gnome-keyring
-Homepage: https://github.com/zhou411X/zterm-r
+Homepage: https://github.com/zhou411X/zterm
 Description: Native GTK4 terminal and SSH workspace
  Rust terminal with grouped SSH sessions, SFTP transfers, live appearance
- previews and 30 built-in color schemes. Runs alongside the Python zterm app.
+ previews and 42 built-in color schemes.
 CONTROL
-artifact="zterm-r_${version}_${architecture}.deb"
+artifact="zterm_${version}_${architecture}.deb"
 dpkg-deb --root-owner-group --build "$package_root" "$project_dir/dist/$artifact"
 (cd dist && sha256sum "$artifact" > SHA256SUMS)
 printf 'Built: %s/dist/%s\n' "$project_dir" "$artifact"

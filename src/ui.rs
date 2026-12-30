@@ -90,54 +90,67 @@ impl Workbench {
         let preferences = loaded_preferences.unwrap_or_default();
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("zterm-r")
+            .title("zTerm")
             .default_width(1240)
             .default_height(800)
             .build();
+        register_icons(&WidgetExt::display(&window));
         window.add_css_class("zterm");
         let header = gtk::HeaderBar::new();
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        brand.append(&gtk::Image::from_icon_name("utilities-terminal-symbolic"));
+        brand.append(&gtk::Image::from_icon_name("zterm-terminal-symbolic"));
         let titles = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        titles.append(&label("zterm-r", "title"));
+        titles.append(&label("zTerm", "title"));
         let subtitle = label("终端与远程工作空间", "dim-label");
         titles.append(&subtitle);
         brand.append(&titles);
         header.set_title_widget(Some(&brand));
-        let sidebar_toggle = icon("sidebar-show-symbolic", "显示或隐藏服务器栏");
+        let sidebar_toggle = icon("zterm-sidebar-symbolic", "显示或隐藏服务器栏");
         header.pack_start(&sidebar_toggle);
-        let new_button = icon("list-add-symbolic", "新建会话 · Ctrl+Shift+T");
+        let new_button = icon("zterm-plus-symbolic", "新建会话 · Ctrl+Shift+T");
         header.pack_start(&new_button);
         let settings_button = gtk::MenuButton::builder()
-            .icon_name("preferences-system-symbolic")
+            .icon_name("zterm-settings-symbolic")
             .tooltip_text("设置")
             .build();
         let settings_popover = gtk::Popover::new();
         let settings_menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let appearance_button = gtk::Button::with_label("外观设置");
-        let terminal_button = gtk::Button::with_label("终端设置");
-        let shortcuts_button = gtk::Button::with_label("快捷键设置");
-        let about_button = gtk::Button::with_label("关于 zterm-r");
+        let menu_item = |icon_name: &str, text: &str| {
+            let btn = gtk::Button::new();
+            btn.add_css_class("flat");
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            row.append(&gtk::Image::from_icon_name(icon_name));
+            let lbl = gtk::Label::new(Some(text));
+            lbl.set_xalign(0.0);
+            row.append(&lbl);
+            btn.set_child(Some(&row));
+            btn
+        };
+        let appearance_button = menu_item("zterm-palette-symbolic", "外观设置");
+        let terminal_button = menu_item("zterm-scroll-symbolic", "终端设置");
+        let shortcuts_button = menu_item("zterm-keyboard-symbolic", "快捷键设置");
+        let about_button = menu_item("zterm-info-symbolic", "关于 zTerm");
         for button in [
             &appearance_button,
             &terminal_button,
             &shortcuts_button,
             &about_button,
         ] {
-            button.add_css_class("flat");
             settings_menu.append(button);
         }
         settings_popover.set_child(Some(&settings_menu));
         settings_button.set_popover(Some(&settings_popover));
         header.pack_end(&settings_button);
-        let terminal_search = icon("edit-find-symbolic", "搜索终端内容");
+        let terminal_search = icon("zterm-search-symbolic", "搜索终端内容");
         header.pack_end(&terminal_search);
-        let file_button = icon("folder-symbolic", "显示或隐藏文件面板");
+        let file_button = icon("zterm-folder-symbolic", "显示或隐藏文件面板");
         header.pack_end(&file_button);
         window.set_titlebar(Some(&header));
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        // A narrow handle captures drags inside the terminal's first column.
+        paned.set_wide_handle(true);
         paned.set_vexpand(true);
         paned.set_position(244);
         paned.set_shrink_start_child(false);
@@ -159,10 +172,10 @@ impl Workbench {
             .build();
         sidebar.append(&scroll);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let add = icon("list-add-symbolic", "添加服务器");
-        let edit = icon("document-edit-symbolic", "编辑服务器");
-        let copy = icon("edit-copy-symbolic", "复制服务器");
-        let remove = icon("user-trash-symbolic", "移除服务器");
+        let add = icon("zterm-plus-symbolic", "添加服务器");
+        let edit = icon("zterm-pencil-symbolic", "编辑服务器");
+        let copy = icon("zterm-copy-symbolic", "复制服务器");
+        let remove = icon("zterm-trash-symbolic", "移除服务器");
         actions.append(&add);
         actions.append(&edit);
         actions.append(&copy);
@@ -176,7 +189,7 @@ impl Workbench {
         let welcome = gtk::Box::new(gtk::Orientation::Vertical, 16);
         welcome.set_valign(gtk::Align::Center);
         welcome.set_halign(gtk::Align::Center);
-        let welcome_icon = gtk::Image::from_icon_name("utilities-terminal-symbolic");
+        let welcome_icon = gtk::Image::from_icon_name("zterm-terminal-symbolic");
         welcome_icon.set_pixel_size(64);
         welcome.append(&welcome_icon);
         welcome.append(&label("从这里开始工作", "welcome-title"));
@@ -210,14 +223,14 @@ impl Workbench {
         statusbar.add_css_class("statusbar");
         let status = label("就绪", "dim-label");
         status.set_hexpand(true);
-        let reconnect = icon("view-refresh-symbolic", "重新连接当前会话");
+        let reconnect = icon("zterm-refresh-symbolic", "重新连接当前会话");
         statusbar.append(&reconnect);
         statusbar.append(&status);
         let quota = label("Codex · 点击刷新额度", "dim-label");
         quota.set_ellipsize(gtk::pango::EllipsizeMode::End);
         quota.set_max_width_chars(55);
         statusbar.append(&quota);
-        let quota_refresh = icon("emblem-synchronizing-symbolic", "刷新 Codex 订阅额度");
+        let quota_refresh = icon("zterm-gauge-symbolic", "刷新 Codex 订阅额度");
         statusbar.append(&quota_refresh);
         let hint = label("UTF-8", "dim-label");
         statusbar.append(&hint);
@@ -336,13 +349,14 @@ impl Workbench {
                     w.appearance.borrow().clone(),
                     move |settings| {
                         if let Some(w) = preview.upgrade() {
-                            w.apply_appearance(settings);
+                            w.preview_appearance(settings);
                         }
                     },
                     move |settings| {
                         if let Some(w) = save.upgrade() {
+                            let font_changed = w.appearance.borrow().font != settings.font;
                             *w.appearance.borrow_mut() = settings.clone();
-                            w.apply_appearance(settings);
+                            w.apply_appearance_with_scale(settings, font_changed);
                         }
                     },
                 );
@@ -489,13 +503,13 @@ impl Workbench {
         let dialog = gtk::AboutDialog::builder()
             .transient_for(&self.window)
             .modal(true)
-            .program_name("zterm-r")
+            .program_name("zTerm")
             .version(env!("CARGO_PKG_VERSION"))
             .comments("终端与远程服务器工作空间\nRust · GTK4 · VTE")
-            .website("https://github.com/zhou411X/zterm-r")
+            .website("https://github.com/zhou411X/zterm")
             .website_label("GitHub 项目主页")
             .license_type(gtk::License::Gpl30Only)
-            .logo_icon_name("local.zterm.r")
+            .logo_icon_name("local.zterm.App")
             .build();
         dialog.present();
     }
@@ -555,9 +569,29 @@ impl Workbench {
             .unwrap_or_else(|| "尚未连接".into());
         self.status.set_text(&format!("{name}  ·  {state}"));
         self.subtitle.set_text(&name);
-        self.window.set_title(Some(&format!("{name} — zterm-r")));
+        self.window.set_title(Some(&format!("{name} — zTerm")));
+    }
+    fn preview_appearance(&self, settings: Appearance) {
+        let mut terminal_settings = settings.clone();
+        terminal_settings.font = self.appearance.borrow().font.clone();
+        if settings.background_opacity < 1.0 || !settings.background_image.is_empty() {
+            self.window.add_css_class("zterm-backdrop");
+        } else {
+            self.window.remove_css_class("zterm-backdrop");
+        }
+        self.provider.load_from_data(&appearance::css(&settings));
+        self.background.update(&settings);
+        for group in self.groups.borrow().values() {
+            for s in group.sessions.borrow().iter() {
+                appearance::apply_terminal(&s.terminal, &terminal_settings);
+                s.background.update(&terminal_settings);
+            }
+        }
     }
     fn apply_appearance(&self, settings: Appearance) {
+        self.apply_appearance_with_scale(settings, false);
+    }
+    fn apply_appearance_with_scale(&self, settings: Appearance, reset_font_scale: bool) {
         if settings.background_opacity < 1.0 || !settings.background_image.is_empty() {
             self.window.add_css_class("zterm-backdrop");
         } else {
@@ -568,6 +602,9 @@ impl Workbench {
         for group in self.groups.borrow().values() {
             for s in group.sessions.borrow().iter() {
                 appearance::apply_terminal(&s.terminal, &settings);
+                if reset_font_scale {
+                    s.terminal.set_font_scale(1.0);
+                }
                 s.background.update(&settings);
             }
         }
@@ -596,9 +633,9 @@ impl Workbench {
             let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             margins(&content, 10);
             content.append(&gtk::Image::from_icon_name(if id.is_empty() {
-                "utilities-terminal-symbolic"
+                "zterm-terminal-symbolic"
             } else {
-                "network-server-symbolic"
+                "zterm-server-symbolic"
             }));
             let texts = gtk::Box::new(gtk::Orientation::Vertical, 3);
             let name = label(&self.name(&id), "server-name");
@@ -834,7 +871,7 @@ impl Workbench {
         title.set_width_chars(16);
         title.set_max_width_chars(22);
         tab.append(&title);
-        let close = icon("window-close-symbolic", "关闭会话");
+        let close = icon("zterm-close-symbolic", "关闭会话");
         tab.append(&close);
         let session = Rc::new(Session {
             search,
@@ -899,7 +936,7 @@ impl Workbench {
             Ok(vec![
                 "/bin/sh".into(),
                 "-c".into(),
-                "printf 'zterm-r PTY ready\\n'; read -r reply; test \"$reply\" = 'zterm-roundtrip'"
+                "printf 'zterm PTY ready\\n'; read -r reply; test \"$reply\" = 'zterm-roundtrip'"
                     .into(),
             ])
         } else if session.server.is_empty() {
@@ -1063,11 +1100,14 @@ impl Workbench {
     fn terminal_menu(self: &Rc<Self>, s: &Rc<Session>) {
         let click = gtk::GestureClick::new();
         click.set_button(3);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let terminal = s.terminal.downgrade();
-        click.connect_pressed(move |_, _, x, y| {
+        click.connect_pressed(move |gesture, _, x, y| {
             let Some(terminal) = terminal.upgrade() else {
                 return;
             };
+            // Keep the menu click from also reaching mouse-aware terminal apps.
+            gesture.set_state(gtk::EventSequenceState::Claimed);
             let pop = gtk::Popover::new();
             pop.set_parent(&terminal);
             pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -1733,14 +1773,41 @@ mod tests {
             );
         }
         config.save().unwrap();
-        glib::set_prgname(Some("zterm-r-test"));
+        glib::set_prgname(Some("zterm-test"));
         gtk::init().expect("GUI test requires a display: use xvfb-run");
         let app = gtk::Application::builder()
-            .application_id("local.zterm.r.Test")
+            .application_id("local.zterm.Test")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();
         app.register(None::<&gio::Cancellable>).unwrap();
         let w = Workbench::new(&app);
+        let icon_theme = gtk::IconTheme::for_display(&WidgetExt::display(&w.window));
+        for icon_name in bundled_icon_names() {
+            assert!(
+                icon_theme.has_icon(icon_name),
+                "bundled symbolic icon missing from IconTheme: {icon_name}"
+            );
+        }
+        assert_eq!(model::themes().len(), 42);
+        assert_eq!(model::themes()["ubuntu-default"].name, "Ubuntu");
+        assert_eq!(
+            model::themes()["gnome-black-on-light-yellow"].name,
+            "浅黄黑字"
+        );
+        assert!(model::themes().contains_key("claude-light"));
+        assert!(model::themes().contains_key("claude-dark"));
+        assert!(model::themes().contains_key("catppuccin-mocha"));
+        for (name, _) in model::themes() {
+            let ic = model::interface_colors(&Appearance {
+                theme: name.clone(),
+                ..Appearance::default()
+            })
+            .expect("interface colors");
+            assert!(
+                model::contrast_ratio(&ic.accent_fg, &ic.accent) >= 4.0,
+                "accent_fg contrast too low for {name}"
+            );
+        }
         assert_eq!(w.rows.borrow().len(), 3);
         w.select_server("");
         let first = w.current_session().unwrap();

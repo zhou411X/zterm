@@ -14,17 +14,17 @@ use gtk::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
 fn main() -> glib::ExitCode {
-    glib::set_prgname(Some("zterm-r"));
+    glib::set_prgname(Some("zterm"));
     if std::env::var_os("ZTERM_ASKPASS").is_some() {
         return askpass();
     }
     if std::env::args().any(|a| a == "--version") {
-        println!("zterm-r {} (Rust / GTK4)", env!("CARGO_PKG_VERSION"));
+        println!("zterm {} (Rust / GTK4)", env!("CARGO_PKG_VERSION"));
         return glib::ExitCode::SUCCESS;
     }
-    glib::set_application_name("zterm-r");
+    glib::set_application_name("zTerm");
     let app = gtk::Application::builder()
-        .application_id("local.zterm.r")
+        .application_id("local.zterm.App")
         .build();
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
@@ -54,7 +54,7 @@ fn askpass() -> glib::ExitCode {
     }
     let is_confirm = std::env::var("SSH_ASKPASS_PROMPT").as_deref() == Ok("confirm");
     let dialog = gtk::Dialog::builder()
-        .title("zterm-r · SSH 登录确认")
+        .title("zTerm · SSH 登录确认")
         .default_width(480)
         .build();
     dialog.add_button("取消", gtk::ResponseType::Cancel);

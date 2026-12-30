@@ -1,5 +1,154 @@
 use gtk::prelude::*;
-use std::sync::mpsc;
+use std::path::PathBuf;
+use std::sync::{mpsc, OnceLock};
+
+const BUNDLED_ICONS: &[(&str, &str)] = &[
+    (
+        "zterm-arrow-down-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-arrow-down-symbolic.svg"),
+    ),
+    (
+        "zterm-arrow-up-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-arrow-up-symbolic.svg"),
+    ),
+    (
+        "zterm-chevron-right-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-chevron-right-symbolic.svg"),
+    ),
+    (
+        "zterm-close-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-close-symbolic.svg"),
+    ),
+    (
+        "zterm-copy-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-copy-symbolic.svg"),
+    ),
+    (
+        "zterm-download-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-download-symbolic.svg"),
+    ),
+    (
+        "zterm-file-text-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-file-text-symbolic.svg"),
+    ),
+    (
+        "zterm-folder-plus-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-folder-plus-symbolic.svg"),
+    ),
+    (
+        "zterm-folder-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-folder-symbolic.svg"),
+    ),
+    (
+        "zterm-folder-up-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-folder-up-symbolic.svg"),
+    ),
+    (
+        "zterm-gauge-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-gauge-symbolic.svg"),
+    ),
+    (
+        "zterm-image-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-image-symbolic.svg"),
+    ),
+    (
+        "zterm-info-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-info-symbolic.svg"),
+    ),
+    (
+        "zterm-keyboard-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-keyboard-symbolic.svg"),
+    ),
+    (
+        "zterm-link-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-link-symbolic.svg"),
+    ),
+    (
+        "zterm-palette-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-palette-symbolic.svg"),
+    ),
+    (
+        "zterm-pencil-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-pencil-symbolic.svg"),
+    ),
+    (
+        "zterm-plus-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-plus-symbolic.svg"),
+    ),
+    (
+        "zterm-refresh-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-refresh-symbolic.svg"),
+    ),
+    (
+        "zterm-scroll-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-scroll-symbolic.svg"),
+    ),
+    (
+        "zterm-search-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-search-symbolic.svg"),
+    ),
+    (
+        "zterm-server-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-server-symbolic.svg"),
+    ),
+    (
+        "zterm-settings-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-settings-symbolic.svg"),
+    ),
+    (
+        "zterm-sidebar-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-sidebar-symbolic.svg"),
+    ),
+    (
+        "zterm-sliders-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-sliders-symbolic.svg"),
+    ),
+    (
+        "zterm-terminal-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-terminal-symbolic.svg"),
+    ),
+    (
+        "zterm-trash-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-trash-symbolic.svg"),
+    ),
+    (
+        "zterm-type-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-type-symbolic.svg"),
+    ),
+    (
+        "zterm-upload-symbolic",
+        include_str!("../assets/icons/hicolor/scalable/actions/zterm-upload-symbolic.svg"),
+    ),
+];
+
+#[cfg(test)]
+pub fn bundled_icon_names() -> Vec<&'static str> {
+    BUNDLED_ICONS.iter().map(|(name, _)| *name).collect()
+}
+
+pub fn register_icons(display: &gtk::gdk::Display) {
+    static ICON_ROOT: OnceLock<PathBuf> = OnceLock::new();
+    let root = ICON_ROOT.get_or_init(|| {
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("zterm-icons-{}", env!("CARGO_PKG_VERSION")));
+        let actions = base.join("hicolor/scalable/actions");
+        if std::fs::create_dir_all(&actions).is_ok() {
+            for (name, svg) in BUNDLED_ICONS {
+                let path = actions.join(format!("{name}.svg"));
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(*svg) {
+                    let _ = std::fs::write(&path, svg);
+                }
+            }
+        }
+        base
+    });
+    let theme = gtk::IconTheme::for_display(display);
+    if !theme.search_path().iter().any(|p| p == root) {
+        theme.add_search_path(root);
+    }
+}
 
 pub fn icon(name: &str, tip: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(name);

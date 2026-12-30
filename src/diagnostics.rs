@@ -17,7 +17,7 @@ pub fn path() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
         });
-    root.join("zterm-r/application.log")
+    root.join("zterm/application.log")
 }
 fn now() -> u64 {
     SystemTime::now()

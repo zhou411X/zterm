@@ -23,10 +23,10 @@ impl TerminalSearch {
         entry.set_tooltip_text(Some("按行查找并高亮每个匹配行的首个结果"));
         let ignore_case = gtk::CheckButton::with_label("忽略大小写");
         ignore_case.set_active(true);
-        let previous = icon("go-up-symbolic", "上一处 · Shift+Enter");
-        let next = icon("go-down-symbolic", "下一处 · Enter");
+        let previous = icon("zterm-arrow-up-symbolic", "上一处 · Shift+Enter");
+        let next = icon("zterm-arrow-down-symbolic", "下一处 · Enter");
         let result = label("", "dim-label");
-        let close = icon("window-close-symbolic", "关闭搜索 · Esc");
+        let close = icon("zterm-close-symbolic", "关闭搜索 · Esc");
         bar.append(&entry);
         bar.append(&ignore_case);
         bar.append(&previous);
