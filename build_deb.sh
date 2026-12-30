@@ -26,7 +26,7 @@ install -m 644 workbench.svg "$package_root/usr/share/icons/hicolor/scalable/app
 install -m 644 assets/icons/hicolor/scalable/actions/*.svg \
     "$package_root/usr/share/icons/hicolor/scalable/actions/"
 install -m 644 LICENSE "$docs/copyright"
-install -m 644 README.md THEME_SOURCES.txt THIRD_PARTY_NOTICES.txt "$docs/"
+install -m 644 README.md CHANGELOG.md THEME_SOURCES.txt THIRD_PARTY_NOTICES.txt "$docs/"
 gzip -n -9 -c RELEASE_NOTES.txt > "$docs/changelog.gz"
 
 # Preserve license/notice files for the Rust dependencies linked into the binary.

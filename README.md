@@ -2,7 +2,7 @@
 
 Rust + GTK4 + Libadwaita / VTE 终端与 SSH 工作台。支持按服务器分组的标签、SFTP 文件传输、42 款配色、统一 symbolic SVG 图标和实时背景预览。运行时不依赖 Python，SSH 使用系统 OpenSSH，密码保存在 libsecret 系统钥匙环。
 
-[下载安装包](https://github.com/zhou411X/zterm/releases/latest) · [发布说明](RELEASE_NOTES.txt) · [GPL-3.0 许可证](LICENSE)
+[下载安装包](https://github.com/zhou411X/zterm/releases/latest) · [更新日志](CHANGELOG.md) · [发布说明](RELEASE_NOTES.txt) · [GPL-3.0 许可证](LICENSE)
 
 ## 安装与升级
 
@@ -10,7 +10,7 @@ Rust + GTK4 + Libadwaita / VTE 终端与 SSH 工作台。支持按服务器分�
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./zterm_0.6.0_amd64.deb
+sudo apt install ./zterm_0.6.1_amd64.deb
 zterm
 ```
 
@@ -71,11 +71,15 @@ sh build_deb.sh
 
 顶部文件夹按钮展开右侧文件面板，支持文件和目录上传、下载、重命名、新建目录、删除文件或空目录。文件任务在后台串行执行，切换服务器不改变已提交任务的目标。冲突时需选择覆盖、另存为或取消。符号链接不跟随，文件内容经暂存文件完成后再发布。
 
-设置菜单提供外观设置、终端设置、快捷键设置和关于版本。外观设置打开非模态窗口：“字体与配色”页设置字体、终端配色、界面主题和颜色；“背景效果”页设置图片、透明度、图片强度和毛玻璃。两页共用下方的实时终端预览，预览始终展示选中图片的效果，“背景图片同时应用到终端”控制实际终端会话。取消恢复保存值。图片在后台解码与模糊，同一背景在会话间共享缓存。
+右上角齿轮按钮直接打开独立的非模态设置窗口（可独立移动、缩放与最小化，不阻塞主终端操作），左侧导航统一整合“字体与配色”、“背景效果”、“终端”、“快捷键”和“关于”五页：“字体与配色”与“背景效果”共用实时终端预览，字体选择器自动定位并滚动至当前字体，取消恢复保存值。图片在后台解码与模糊，同一背景在会话间共享缓存。
 
 内置 42 款配色（含重命名后的 Ubuntu / 浅黄黑字、Claude Light / Dark，以及社区高人气主题 Catppuccin Latte / Frappe / Macchiato / Mocha、Dracula、Kanagawa、Nord、One Dark、Rosé Pine / Dawn），终端与界面均可独立选择，并支持可视化色卡筛选与搜索。来源和 ANSI 映射见 [THEME_SOURCES.txt](THEME_SOURCES.txt)。
 
-底栏的额度刷新按钮通过已安装的 Codex CLI 查询额度；会检查 PATH、`~/.local/bin/codex` 和 `~/bin/codex`。后台查询不会确认新主机密钥或解锁钥匙环。
+底栏右侧并排显示 **Codex / AGY / Claude** 三个紧凑额度胶囊与刷新按钮，通过本机或远端 SSH 已安装的 `codex`、`agy`、`claude` CLI 并行查询额度（检查 `PATH`、`~/.local/bin` 和 `~/bin`，不读取凭据文件）：
+- **Codex**：通过 `codex app-server` 读取 5h / 7d 订阅额度与重置时间；
+- **AGY**：通过 `agy usage --json` 读取 Gemini 与 Claude/GPT 分组的 5h / 周剩余额度与重置时间；
+- **Claude**：通过 `claude -p /usage --output-format json --no-session-persistence` 读取订阅周期额度或识别 API 计费模式。
+悬停任意胶囊可查看该工具的详细已用/剩余百分比与重置倒计时，点击胶囊或刷新图标即可并行更新。标签页在运行 `codex` / `agy` / `claude` 时会自动显示 `[CODEX]` / `[AGY]` / `[CLAUDE]` 活动徽标。后台查询不会确认新主机密钥或解锁钥匙环。
 
 顶部放大镜按钮或 `Ctrl+Shift+F` 打开当前终端的搜索栏，搜索范围包含滚动历史。输入按普通文本处理，支持中文和特殊字符；可选择忽略大小写，使用上下箭头或 `Enter` / `Shift+Enter` 逐行前后查找并高亮每行的首个匹配，`Esc` 关闭搜索。
 

@@ -3,7 +3,7 @@ use crate::{
     credentials,
     files::FilePanel,
     model::{self, Appearance, Config, Server},
-    preferences::{self, Preferences},
+    preferences::Preferences,
     terminal_search::TerminalSearch,
     widgets::*,
 };
@@ -15,6 +15,18 @@ use std::{
     rc::Rc,
 };
 use vte::prelude::*;
+
+fn quota_pill(text: &str, tip: &str) -> gtk::Label {
+    let pill = gtk::Label::new(Some(text));
+    pill.set_xalign(0.5);
+    pill.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    pill.set_max_width_chars(28);
+    pill.add_css_class("quota-pill");
+    pill.add_css_class("quota-pill-dim");
+    pill.set_tooltip_text(Some(tip));
+    pill.set_cursor_from_name(Some("pointer"));
+    pill
+}
 
 struct Session {
     search: Rc<TerminalSearch>,
@@ -64,7 +76,8 @@ pub struct Workbench {
     rows: RefCell<HashMap<String, gtk::ListBoxRow>>,
     search: gtk::SearchEntry,
     status: gtk::Label,
-    quota: gtk::Label,
+    quota_pills: [gtk::Label; 3],
+    quota_refresh: gtk::Button,
     quota_pending: Cell<bool>,
     window_title: adw::WindowTitle,
     toasts: adw::ToastOverlay,
@@ -105,37 +118,7 @@ impl Workbench {
         header.pack_start(&sidebar_toggle);
         let new_button = icon("zterm-plus-symbolic", "新建会话 · Ctrl+Shift+T");
         header.pack_start(&new_button);
-        let settings_button = gtk::MenuButton::builder()
-            .icon_name("zterm-settings-symbolic")
-            .tooltip_text("设置")
-            .build();
-        let settings_popover = gtk::Popover::new();
-        let settings_menu = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let menu_item = |icon_name: &str, text: &str| {
-            let btn = gtk::Button::new();
-            btn.add_css_class("flat");
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            row.append(&gtk::Image::from_icon_name(icon_name));
-            let lbl = gtk::Label::new(Some(text));
-            lbl.set_xalign(0.0);
-            row.append(&lbl);
-            btn.set_child(Some(&row));
-            btn
-        };
-        let appearance_button = menu_item("zterm-palette-symbolic", "外观设置");
-        let terminal_button = menu_item("zterm-scroll-symbolic", "终端设置");
-        let shortcuts_button = menu_item("zterm-keyboard-symbolic", "快捷键设置");
-        let about_button = menu_item("zterm-info-symbolic", "关于 zTerm");
-        for button in [
-            &appearance_button,
-            &terminal_button,
-            &shortcuts_button,
-            &about_button,
-        ] {
-            settings_menu.append(button);
-        }
-        settings_popover.set_child(Some(&settings_menu));
-        settings_button.set_popover(Some(&settings_popover));
+        let settings_button = icon("zterm-settings-symbolic", "偏好设置");
         header.pack_end(&settings_button);
         let terminal_search = icon("zterm-search-symbolic", "搜索终端内容");
         header.pack_end(&terminal_search);
@@ -220,11 +203,18 @@ impl Workbench {
         let reconnect = icon("zterm-refresh-symbolic", "重新连接当前会话");
         statusbar.append(&reconnect);
         statusbar.append(&status);
-        let quota = label("Codex · 点击刷新额度", "dim-label");
-        quota.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        quota.set_max_width_chars(55);
-        statusbar.append(&quota);
-        let quota_refresh = icon("zterm-gauge-symbolic", "刷新 Codex 订阅额度");
+        let quota_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        quota_bar.add_css_class("quota-bar");
+        let quota_pills = [
+            quota_pill("Codex --", "点击刷新 Codex / AGY / Claude 额度"),
+            quota_pill("AGY --", "点击刷新 Codex / AGY / Claude 额度"),
+            quota_pill("Claude --", "点击刷新 Codex / AGY / Claude 额度"),
+        ];
+        for pill in &quota_pills {
+            quota_bar.append(pill);
+        }
+        statusbar.append(&quota_bar);
+        let quota_refresh = icon("zterm-gauge-symbolic", "刷新 Codex / AGY / Claude 订阅额度");
         statusbar.append(&quota_refresh);
         let hint = label("UTF-8", "dim-label");
         statusbar.append(&hint);
@@ -254,7 +244,8 @@ impl Workbench {
             rows: RefCell::new(HashMap::new()),
             search,
             status,
-            quota,
+            quota_pills,
+            quota_refresh: quota_refresh.clone(),
             quota_pending: Cell::new(false),
             window_title,
             toasts,
@@ -324,6 +315,14 @@ impl Workbench {
                 w.refresh_quota();
             }
         });
+        let quota_click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(&this);
+        quota_click.connect_released(move |_, _, _, _| {
+            if let Some(w) = weak.upgrade() {
+                w.refresh_quota();
+            }
+        });
+        quota_bar.add_controller(quota_click);
         let weak = Rc::downgrade(&this);
         file_button.connect_clicked(move |_| {
             if let Some(w) = weak.upgrade() {
@@ -335,46 +334,29 @@ impl Workbench {
             }
         });
         let weak = Rc::downgrade(&this);
-        let popover = settings_popover.clone();
-        appearance_button.connect_clicked(move |_| {
-            popover.popdown();
+        settings_button.connect_clicked(move |_| {
             if let Some(w) = weak.upgrade() {
                 let preview = Rc::downgrade(&w);
                 let save = Rc::downgrade(&w);
                 appearance::dialog(
                     &w.window,
                     w.appearance.borrow().clone(),
+                    w.preferences.borrow().clone(),
                     move |settings| {
                         if let Some(w) = preview.upgrade() {
                             w.preview_appearance(settings);
                         }
                     },
-                    move |settings| {
+                    move |settings, prefs| {
                         if let Some(w) = save.upgrade() {
                             let font_changed = w.appearance.borrow().font != settings.font;
                             *w.appearance.borrow_mut() = settings.clone();
                             w.apply_appearance_with_scale(settings, font_changed);
-                            w.toast("已保存外观设置");
+                            w.apply_preferences(prefs);
+                            w.toast("已保存偏好设置");
                         }
                     },
                 );
-            }
-        });
-        for (button, shortcuts_page) in [(terminal_button, false), (shortcuts_button, true)] {
-            let weak = Rc::downgrade(&this);
-            let popover = settings_popover.clone();
-            button.connect_clicked(move |_| {
-                popover.popdown();
-                if let Some(w) = weak.upgrade() {
-                    w.show_preferences(shortcuts_page);
-                }
-            });
-        }
-        let weak = Rc::downgrade(&this);
-        about_button.connect_clicked(move |_| {
-            settings_popover.popdown();
-            if let Some(w) = weak.upgrade() {
-                w.show_about();
             }
         });
         let weak = Rc::downgrade(&this);
@@ -487,33 +469,6 @@ impl Workbench {
         let toast = adw::Toast::new(message);
         toast.set_timeout(2);
         self.toasts.add_toast(toast);
-    }
-
-    fn show_preferences(self: &Rc<Self>, shortcuts_page: bool) {
-        let weak = Rc::downgrade(self);
-        preferences::dialog(
-            &self.window,
-            self.preferences.borrow().clone(),
-            shortcuts_page,
-            move |value| {
-                if let Some(w) = weak.upgrade() {
-                    w.apply_preferences(value);
-                    w.toast("已保存终端与快捷键设置");
-                }
-            },
-        );
-    }
-
-    fn show_about(&self) {
-        let dialog = adw::AboutDialog::builder()
-            .application_name("zTerm")
-            .application_icon("local.zterm.App")
-            .version(env!("CARGO_PKG_VERSION"))
-            .comments("终端与远程服务器工作空间\nRust · GTK4 · Libadwaita · VTE")
-            .website("https://github.com/zhou411X/zterm")
-            .license_type(gtk::License::Gpl30Only)
-            .build();
-        dialog.present(&self.window);
     }
 
     fn name(&self, id: &str) -> String {
@@ -800,7 +755,7 @@ impl Workbench {
     }
     fn select_server(self: &Rc<Self>, id: &str) {
         *self.current.borrow_mut() = id.to_string();
-        self.quota.set_text("Codex · 点击刷新额度");
+        self.reset_quota_display();
         if let Some(row) = self.rows.borrow().get(id) {
             self.list.select_row(Some(row));
         }
@@ -1048,14 +1003,25 @@ impl Workbench {
                         }
                     });
                 let activity = if s.active() { raw } else { "已结束".into() };
-                let codex = s.active()
-                    && activity
-                        .split(|c: char| !(c.is_alphanumeric() || "_./-".contains(c)))
-                        .any(|word| word.eq_ignore_ascii_case("codex"));
-                s.title.set_text(&format!(
-                    "{n}  {}{activity}",
-                    if codex { "[CODEX] " } else { "" }
-                ));
+                let badge = if s.active() {
+                    let has_word = |needle: &str| {
+                        activity
+                            .split(|c: char| !(c.is_alphanumeric() || "_./-".contains(c)))
+                            .any(|word| word.eq_ignore_ascii_case(needle))
+                    };
+                    if has_word("codex") {
+                        "[CODEX] "
+                    } else if has_word("agy") {
+                        "[AGY] "
+                    } else if has_word("claude") {
+                        "[CLAUDE] "
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                };
+                s.title.set_text(&format!("{n}  {badge}{activity}"));
                 s.title.set_tooltip_text(Some(&activity));
             }
         }
@@ -1643,6 +1609,16 @@ impl Workbench {
             },
         );
     }
+    fn reset_quota_display(&self) {
+        let defaults = ["Codex --", "AGY --", "Claude --"];
+        for (pill, text) in self.quota_pills.iter().zip(defaults) {
+            pill.set_text(text);
+            pill.set_tooltip_text(Some("点击刷新 Codex / AGY / Claude 额度"));
+            pill.add_css_class("quota-pill-dim");
+        }
+        self.quota_refresh
+            .set_tooltip_text(Some("刷新 Codex / AGY / Claude 订阅额度"));
+    }
     fn refresh_quota(self: &Rc<Self>) {
         if self.quota_pending.replace(true) {
             return;
@@ -1651,16 +1627,40 @@ impl Workbench {
         let profile = self.config.borrow().servers.get(&id).cloned();
         let source = id.clone();
         let weak = Rc::downgrade(self);
-        self.quota.set_text("Codex · 查询中…");
+        self.quota_refresh.set_sensitive(false);
+        for (pill, text) in self
+            .quota_pills
+            .iter()
+            .zip(["Codex …", "AGY …", "Claude …"])
+        {
+            pill.set_text(text);
+            pill.set_tooltip_text(Some("正在并行查询 Codex / AGY / Claude 额度…"));
+            pill.add_css_class("quota-pill-dim");
+        }
         background(
-            move || crate::quota::fetch(&source, profile.as_ref()),
-            move |result| {
+            move || crate::quota::fetch_all(&source, profile.as_ref()),
+            move |snapshot| {
                 if let Some(w) = weak.upgrade() {
                     w.quota_pending.set(false);
+                    w.quota_refresh.set_sensitive(true);
                     if *w.current.borrow() == id {
-                        let text = result.unwrap_or_else(|e| format!("Codex · {e}"));
-                        w.quota.set_text(&text);
-                        w.quota.set_tooltip_text(Some(&text));
+                        for item in &snapshot.items {
+                            let index = match item.provider {
+                                crate::quota::Provider::Codex => 0,
+                                crate::quota::Provider::Agy => 1,
+                                crate::quota::Provider::Claude => 2,
+                            };
+                            let pill = &w.quota_pills[index];
+                            pill.set_text(&item.compact);
+                            pill.set_tooltip_text(Some(&item.detail));
+                            if item.state == crate::quota::QuotaState::Active {
+                                pill.remove_css_class("quota-pill-dim");
+                            } else {
+                                pill.add_css_class("quota-pill-dim");
+                            }
+                        }
+                        w.quota_refresh
+                            .set_tooltip_text(Some(&snapshot.summary_tooltip()));
                     }
                 }
             },
@@ -1838,7 +1838,7 @@ mod tests {
         assert_eq!(first.terminal.scrollback_lines(), 9999);
         assert!(!first.terminal.is_audible_bell());
         crate::terminal_search::verify(&w.window);
-        preferences::verify(&w.window);
+        crate::preferences::verify(&w.window);
         let mut custom = Preferences::default();
         custom.scrollback_lines = 1234;
         custom.shortcuts.insert("search".into(), "F6".into());

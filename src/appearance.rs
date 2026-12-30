@@ -2,8 +2,9 @@ use crate::model::{
     blend_colors, contrast_ratio, interface_colors, is_dark_color, terminal_palette, themes,
     Appearance, Theme,
 };
+use adw::prelude::*;
+use glib::translate::IntoGlib;
 use gtk::gdk;
-use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -405,6 +406,376 @@ fn color_hex(color: gdk::RGBA) -> String {
     )
 }
 
+fn font_size_pt(font: &str) -> f64 {
+    let desc = gtk::pango::FontDescription::from_string(font);
+    if desc.size() > 0 {
+        f64::from(desc.size()) / f64::from(gtk::pango::SCALE)
+    } else {
+        11.0
+    }
+}
+
+fn with_font_size(font: &str, size_pt: f64) -> String {
+    let mut desc = gtk::pango::FontDescription::from_string(font);
+    desc.set_size((size_pt * f64::from(gtk::pango::SCALE)).round() as i32);
+    desc.to_string()
+}
+
+fn font_button_label(font: &str) -> String {
+    let mut desc = gtk::pango::FontDescription::from_string(font);
+    desc.unset_fields(gtk::pango::FontMask::SIZE);
+    let label = desc.to_string();
+    if label.trim().is_empty() {
+        font.to_owned()
+    } else {
+        label
+    }
+}
+
+fn best_face_index(faces: &[gtk::pango::FontFace], target: &gtk::pango::FontDescription) -> usize {
+    let target_weight: i32 = target.weight().into_glib();
+    let target_style = target.style();
+    let target_stretch = target.stretch();
+    faces
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, face)| {
+            let d = face.describe();
+            let weight: i32 = d.weight().into_glib();
+            (
+                i32::from(d.style() != target_style),
+                i32::from(d.stretch() != target_stretch),
+                (weight - target_weight).abs(),
+            )
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0)
+}
+
+fn open_font_picker(
+    parent: &gtk::Window,
+    current_font: &str,
+    on_select: impl Fn(String) + 'static,
+) -> adw::Window {
+    let picker = adw::Window::builder()
+        .title("选择字体与字号")
+        .transient_for(parent)
+        .modal(true)
+        .default_width(640)
+        .default_height(500)
+        .build();
+    picker.add_css_class("zterm-ui");
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_show_start_title_buttons(false);
+    header.set_show_end_title_buttons(false);
+    let cancel = gtk::Button::with_label("取消");
+    let choose = gtk::Button::with_label("选择");
+    choose.add_css_class("suggested-action");
+    header.pack_start(&cancel);
+    header.pack_end(&choose);
+    toolbar.add_top_bar(&header);
+
+    let pango_ctx = parent.pango_context();
+    let font_map = pango_ctx.font_map().expect("pango font map");
+    let mut families = font_map.list_families();
+    families.sort_by(|a, b| {
+        a.name()
+            .to_lowercase()
+            .cmp(&b.name().to_lowercase())
+            .then_with(|| a.name().cmp(&b.name()))
+    });
+
+    let current_desc = gtk::pango::FontDescription::from_string(current_font);
+    let initial_size = font_size_pt(current_font).clamp(6.0, 48.0);
+    let target_family_name = current_desc
+        .family()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let matched_family_idx = families
+        .iter()
+        .position(|f| f.name().eq_ignore_ascii_case(&target_family_name))
+        .or_else(|| {
+            font_map
+                .load_font(&pango_ctx, &current_desc)
+                .and_then(|loaded| loaded.describe().family().map(|s| s.to_string()))
+                .and_then(|resolved| {
+                    families
+                        .iter()
+                        .position(|f| f.name().eq_ignore_ascii_case(&resolved))
+                })
+        })
+        .unwrap_or(0);
+    let initial_is_mono = families
+        .get(matched_family_idx)
+        .map(|f| f.is_monospace())
+        .unwrap_or(false);
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    crate::widgets::margins(&body, 14);
+
+    let search_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let search = gtk::SearchEntry::new();
+    search.set_hexpand(true);
+    search.set_placeholder_text(Some("搜索字体名称…"));
+    let mono_only = gtk::ToggleButton::with_label("仅等宽字体");
+    mono_only.set_active(initial_is_mono);
+    search_bar.append(&search);
+    search_bar.append(&mono_only);
+    body.append(&search_bar);
+
+    let columns = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    columns.set_vexpand(true);
+
+    let family_list = gtk::ListBox::new();
+    family_list.set_selection_mode(gtk::SelectionMode::Single);
+    family_list.add_css_class("theme-picker-list");
+    let mut family_rows: Vec<(String, bool, gtk::ListBoxRow)> = Vec::new();
+    for (idx, fam) in families.iter().enumerate() {
+        let name = fam.name().to_string();
+        let is_mono = fam.is_monospace();
+        let row = gtk::ListBoxRow::new();
+        row.set_widget_name(&idx.to_string());
+        let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        hbox.set_margin_start(8);
+        hbox.set_margin_end(8);
+        hbox.set_margin_top(4);
+        hbox.set_margin_bottom(4);
+        let lbl = gtk::Label::new(Some(&name));
+        lbl.set_xalign(0.0);
+        lbl.set_hexpand(true);
+        lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        hbox.append(&lbl);
+        if is_mono {
+            let badge = gtk::Label::new(Some("等宽"));
+            badge.add_css_class("dim-label");
+            hbox.append(&badge);
+        }
+        row.set_child(Some(&hbox));
+        row.set_visible(!initial_is_mono || is_mono);
+        family_list.append(&row);
+        family_rows.push((name, is_mono, row));
+    }
+    let family_scroll = gtk::ScrolledWindow::builder()
+        .child(&family_list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    family_scroll.add_css_class("theme-picker-frame");
+    columns.append(&family_scroll);
+
+    let right_col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    right_col.set_size_request(196, -1);
+    let style_heading = gtk::Label::new(Some("字形 / 字重"));
+    style_heading.set_xalign(0.0);
+    style_heading.add_css_class("dim-label");
+    right_col.append(&style_heading);
+
+    let face_list = gtk::ListBox::new();
+    face_list.set_selection_mode(gtk::SelectionMode::Single);
+    face_list.add_css_class("theme-picker-list");
+    let face_scroll = gtk::ScrolledWindow::builder()
+        .child(&face_list)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .build();
+    face_scroll.add_css_class("theme-picker-frame");
+    right_col.append(&face_scroll);
+
+    let size_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let size_lbl = gtk::Label::new(Some("字号"));
+    size_lbl.set_xalign(0.0);
+    size_lbl.set_hexpand(true);
+    let size_spin = gtk::SpinButton::with_range(6.0, 48.0, 1.0);
+    size_spin.set_digits(0);
+    size_spin.set_numeric(true);
+    size_spin.set_value(initial_size);
+    size_row.append(&size_lbl);
+    size_row.append(&size_spin);
+    right_col.append(&size_row);
+    columns.append(&right_col);
+    body.append(&columns);
+
+    let preview_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    preview_box.add_css_class("preview-frame");
+    crate::widgets::margins(&preview_box, 10);
+    let preview_label = gtk::Label::new(Some("终端字体预览  AaBb 0123456789  ~/workspace $"));
+    preview_label.set_xalign(0.0);
+    preview_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    preview_label.set_size_request(-1, 40);
+    preview_box.append(&preview_label);
+    body.append(&preview_box);
+
+    toolbar.set_content(Some(&body));
+    picker.set_content(Some(&toolbar));
+
+    let families = Rc::new(families);
+    let family_rows = Rc::new(family_rows);
+    let current_faces: Rc<RefCell<Vec<gtk::pango::FontFace>>> = Rc::new(RefCell::new(Vec::new()));
+    let selected_desc = Rc::new(RefCell::new(current_desc.clone()));
+
+    let update_preview: Rc<dyn Fn()> = {
+        let selected_desc = selected_desc.clone();
+        let size_spin = size_spin.clone();
+        let preview_label = preview_label.clone();
+        Rc::new(move || {
+            let mut desc = selected_desc.borrow().clone();
+            desc.set_size((size_spin.value() * f64::from(gtk::pango::SCALE)).round() as i32);
+            *selected_desc.borrow_mut() = desc.clone();
+            let attrs = gtk::pango::AttrList::new();
+            attrs.insert(gtk::pango::AttrFontDesc::new(&desc));
+            preview_label.set_attributes(Some(&attrs));
+        })
+    };
+
+    let populate_faces: Rc<dyn Fn(usize, &gtk::pango::FontDescription)> = {
+        let families = families.clone();
+        let face_list = face_list.clone();
+        let current_faces = current_faces.clone();
+        let selected_desc = selected_desc.clone();
+        let update_preview = update_preview.clone();
+        Rc::new(
+            move |fam_idx: usize, prefer: &gtk::pango::FontDescription| {
+                while let Some(child) = face_list.first_child() {
+                    face_list.remove(&child);
+                }
+                let Some(fam) = families.get(fam_idx) else {
+                    return;
+                };
+                let faces = fam.list_faces();
+                let best_idx = best_face_index(&faces, prefer);
+                let mut target_row = None;
+                for (idx, face) in faces.iter().enumerate() {
+                    let row = gtk::ListBoxRow::new();
+                    row.set_widget_name(&idx.to_string());
+                    let lbl = gtk::Label::new(Some(face.face_name().as_str()));
+                    lbl.set_xalign(0.0);
+                    lbl.set_margin_start(8);
+                    lbl.set_margin_end(8);
+                    lbl.set_margin_top(4);
+                    lbl.set_margin_bottom(4);
+                    row.set_child(Some(&lbl));
+                    face_list.append(&row);
+                    if idx == best_idx {
+                        target_row = Some(row);
+                    }
+                }
+                if let Some(face) = faces.get(best_idx) {
+                    *selected_desc.borrow_mut() = face.describe();
+                }
+                *current_faces.borrow_mut() = faces;
+                if let Some(row) = target_row {
+                    face_list.select_row(Some(&row));
+                }
+                update_preview();
+            },
+        )
+    };
+
+    {
+        let populate_faces = populate_faces.clone();
+        let selected_desc = selected_desc.clone();
+        family_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else {
+                return;
+            };
+            if let Ok(idx) = row.widget_name().parse::<usize>() {
+                let prefer = selected_desc.borrow().clone();
+                populate_faces(idx, &prefer);
+            }
+        });
+    }
+    {
+        let current_faces = current_faces.clone();
+        let selected_desc = selected_desc.clone();
+        let update_preview = update_preview.clone();
+        face_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else {
+                return;
+            };
+            if let Ok(idx) = row.widget_name().parse::<usize>() {
+                if let Some(face) = current_faces.borrow().get(idx) {
+                    *selected_desc.borrow_mut() = face.describe();
+                    update_preview();
+                }
+            }
+        });
+    }
+    {
+        let update_preview = update_preview.clone();
+        size_spin.connect_value_changed(move |_| update_preview());
+    }
+
+    let apply_filter: Rc<dyn Fn()> = {
+        let family_rows = family_rows.clone();
+        let search = search.clone();
+        let mono_only = mono_only.clone();
+        Rc::new(move || {
+            let query = search.text().trim().to_lowercase();
+            let only_mono = mono_only.is_active();
+            for (name, is_mono, row) in family_rows.iter() {
+                let mono_ok = !only_mono || *is_mono;
+                let query_ok = query.is_empty() || name.to_lowercase().contains(&query);
+                row.set_visible(mono_ok && query_ok);
+            }
+        })
+    };
+    {
+        let apply = apply_filter.clone();
+        search.connect_search_changed(move |_| apply());
+    }
+    {
+        let apply = apply_filter.clone();
+        mono_only.connect_toggled(move |_| apply());
+    }
+
+    if let Some((_, _, row)) = family_rows.get(matched_family_idx) {
+        family_list.select_row(Some(row));
+        populate_faces(matched_family_idx, &current_desc);
+        let scroll = family_scroll.clone();
+        let row = row.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(bounds) = row.compute_bounds(&family_list) {
+                let vadj = scroll.vadjustment();
+                let center =
+                    f64::from(bounds.y()) - (vadj.page_size() - f64::from(bounds.height())) / 2.0;
+                vadj.set_value(center.clamp(0.0, (vadj.upper() - vadj.page_size()).max(0.0)));
+            }
+        });
+    } else {
+        update_preview();
+    }
+
+    let on_select = Rc::new(on_select);
+    {
+        let picker = picker.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(p) = picker.upgrade() {
+                p.close();
+            }
+        });
+    }
+    {
+        let picker = picker.downgrade();
+        let selected_desc = selected_desc.clone();
+        let size_spin = size_spin.clone();
+        let on_select = on_select.clone();
+        choose.connect_clicked(move |_| {
+            size_spin.update();
+            let mut desc = selected_desc.borrow().clone();
+            desc.set_size((size_spin.value() * f64::from(gtk::pango::SCALE)).round() as i32);
+            on_select(desc.to_string());
+            if let Some(p) = picker.upgrade() {
+                p.close();
+            }
+        });
+    }
+    picker.present();
+    picker
+}
+
 fn render_preview(terminal: &vte::Terminal, background: &Background, settings: &Appearance) {
     apply_terminal(terminal, settings);
     // Preview the chosen image even when it is only enabled for the main window.
@@ -415,14 +786,60 @@ fn render_preview(terminal: &vte::Terminal, background: &Background, settings: &
 }
 
 thread_local! {
-    static DIALOGS: RefCell<HashMap<usize, glib::WeakRef<gtk::Window>>> = RefCell::new(HashMap::new());
+    static DIALOGS: RefCell<HashMap<usize, glib::WeakRef<adw::Window>>> = RefCell::new(HashMap::new());
+}
+
+fn build_about_page() -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    crate::widgets::margins(&page, 16);
+    let status = adw::StatusPage::builder()
+        .icon_name("local.zterm.App")
+        .title("zTerm")
+        .description(format!(
+            "v{} · Rust · GTK4 · Libadwaita · VTE",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .build();
+    page.append(&status);
+    let info = adw::PreferencesGroup::builder()
+        .title("应用信息与诊断")
+        .build();
+    let repo_row = adw::ActionRow::builder()
+        .title("项目主页")
+        .subtitle("https://github.com/zhou411X/zterm")
+        .build();
+    let open_repo = gtk::LinkButton::with_label("https://github.com/zhou411X/zterm", "打开");
+    open_repo.set_valign(gtk::Align::Center);
+    repo_row.add_suffix(&open_repo);
+    info.add(&repo_row);
+
+    let license_row = adw::ActionRow::builder()
+        .title("开源许可证")
+        .subtitle("GPL-3.0-only")
+        .build();
+    info.add(&license_row);
+
+    let log_row = adw::ActionRow::builder()
+        .title("诊断日志")
+        .subtitle(crate::diagnostics::path().to_string_lossy().as_ref())
+        .build();
+    info.add(&log_row);
+
+    let config_row = adw::ActionRow::builder()
+        .title("配置目录")
+        .subtitle(crate::model::config_dir().to_string_lossy().as_ref())
+        .build();
+    info.add(&config_row);
+    page.append(&info);
+    page
 }
 
 pub fn dialog(
     parent: &gtk::ApplicationWindow,
     settings: Appearance,
+    initial_preferences: crate::preferences::Preferences,
     on_preview: impl Fn(Appearance) + 'static,
-    on_save: impl Fn(Appearance) + 'static,
+    on_save: impl Fn(Appearance, crate::preferences::Preferences) + 'static,
 ) {
     let parent_id = parent.as_ptr() as usize;
     if let Some(existing) = DIALOGS.with(|dialogs| {
@@ -431,16 +848,15 @@ pub fn dialog(
             .get(&parent_id)
             .and_then(glib::WeakRef::upgrade)
     }) {
-        if existing.transient_for().as_ref() == Some(parent.upcast_ref::<gtk::Window>()) {
-            existing.present();
-            return;
-        }
+        existing.present();
+        return;
     }
-    let window = gtk::Window::builder()
-        .title("外观设置")
-        .transient_for(parent)
+    // Truly independent top-level Settings window: non-modal, no transient_for,
+    // own minimize/maximize/close buttons and taskbar entry.
+    let window = adw::Window::builder()
+        .title("偏好设置")
         .modal(false)
-        .default_width(720)
+        .default_width(880)
         .default_height(740)
         .build();
     if let Some(application) = parent.application() {
@@ -450,46 +866,133 @@ pub fn dialog(
         dialogs.borrow_mut().insert(parent_id, window.downgrade());
     });
     window.add_css_class("zterm");
+    let window_for_parent = window.downgrade();
+    let parent_destroy_id = Rc::new(RefCell::new(Some(parent.connect_destroy(move |_| {
+        if let Some(w) = window_for_parent.upgrade() {
+            w.close();
+        }
+    }))));
+    let parent_weak = parent.downgrade();
+
     let original = settings.clone();
     let value = Rc::new(RefCell::new(settings));
     let preview_callback: Rc<dyn Fn(Appearance)> = Rc::new(on_preview);
-    let save_callback: Rc<dyn Fn(Appearance)> = Rc::new(on_save);
+    let save_callback: Rc<dyn Fn(Appearance, crate::preferences::Preferences)> = Rc::new(on_save);
     let saved = Rc::new(Cell::new(false));
     let loading = Rc::new(Cell::new(false));
     let blur_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let last_blur_dispatch = Rc::new(Cell::new(Instant::now() - Duration::from_secs(1)));
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    root.set_margin_top(14);
-    root.set_margin_bottom(14);
-    root.set_margin_start(16);
-    root.set_margin_end(16);
-    window.set_child(Some(&root));
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&adw::WindowTitle::new(
+        "偏好设置",
+        "外观、终端与快捷键",
+    )));
+    toolbar.add_top_bar(&header);
+
+    let shell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let nav_list = gtk::ListBox::new();
+    nav_list.set_selection_mode(gtk::SelectionMode::Single);
+    nav_list.add_css_class("settings-nav");
+    nav_list.set_size_request(158, -1);
+
+    let right_root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    right_root.set_hexpand(true);
+    right_root.set_margin_top(12);
+    right_root.set_margin_bottom(12);
+    right_root.set_margin_start(16);
+    right_root.set_margin_end(16);
+
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_vexpand(true);
     scroll.set_overlay_scrolling(false);
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    root.append(&scroll);
+    right_root.append(&scroll);
     let controls = gtk::Box::new(gtk::Orientation::Vertical, 10);
     controls.set_margin_end(8);
     scroll.set_child(Some(&controls));
-    let tabs = gtk::Notebook::new();
-    tabs.add_css_class("appearance-tabs");
+
+    let stack = gtk::Stack::new();
+    stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    stack.set_vhomogeneous(false);
     let colors = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let effects = gtk::Box::new(gtk::Orientation::Vertical, 10);
     for page in [&colors, &effects] {
-        crate::widgets::margins(page, 12);
+        crate::widgets::margins(page, 6);
     }
-    tabs.append_page(&colors, Some(&gtk::Label::new(Some("字体与配色"))));
-    tabs.append_page(&effects, Some(&gtk::Label::new(Some("背景效果"))));
-    controls.append(&tabs);
+    let (terminal_page, scrollback_spin) =
+        crate::preferences::build_terminal_page(&initial_preferences);
+    let (shortcuts_page, shortcut_fields) =
+        crate::preferences::build_shortcuts_page(&initial_preferences);
+    let about_page = build_about_page();
 
-    let font_dialog = gtk::FontDialog::new();
-    let font = gtk::FontDialogButton::new(Some(font_dialog));
-    font.set_font_desc(&gtk::pango::FontDescription::from_string(
-        &value.borrow().font,
-    ));
-    colors.append(&form_row("字体与字号", &font));
+    let nav_items: &[(&str, &str, &str, gtk::Widget)] = &[
+        (
+            "colors",
+            "字体与配色",
+            "zterm-palette-symbolic",
+            colors.clone().upcast(),
+        ),
+        (
+            "background",
+            "背景效果",
+            "zterm-image-symbolic",
+            effects.clone().upcast(),
+        ),
+        (
+            "terminal",
+            "终端",
+            "zterm-scroll-symbolic",
+            terminal_page.upcast(),
+        ),
+        (
+            "shortcuts",
+            "快捷键",
+            "zterm-keyboard-symbolic",
+            shortcuts_page.upcast(),
+        ),
+        ("about", "关于", "zterm-info-symbolic", about_page.upcast()),
+    ];
+    let mut nav_rows = HashMap::new();
+    for (id, title, icon_name, widget) in nav_items {
+        stack.add_titled(widget, Some(id), title);
+        let row = gtk::ListBoxRow::new();
+        row.set_widget_name(id);
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        item.set_margin_start(6);
+        item.set_margin_end(6);
+        item.set_margin_top(4);
+        item.set_margin_bottom(4);
+        item.append(&gtk::Image::from_icon_name(icon_name));
+        let lbl = gtk::Label::new(Some(title));
+        lbl.set_xalign(0.0);
+        item.append(&lbl);
+        row.set_child(Some(&item));
+        nav_list.append(&row);
+        nav_rows.insert((*id).to_string(), row);
+    }
+    if let Some(first) = nav_rows.get("colors") {
+        nav_list.select_row(Some(first));
+    }
+    controls.append(&stack);
+    shell.append(&nav_list);
+    shell.append(&right_root);
+    toolbar.set_content(Some(&shell));
+    window.set_content(Some(&toolbar));
+
+    let font_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let font_button = gtk::Button::with_label(&font_button_label(&value.borrow().font));
+    font_button.set_hexpand(true);
+    font_button.set_tooltip_text(Some("点击选择字体与字重（默认定位到当前字体）"));
+    let font_size = gtk::SpinButton::with_range(6.0, 48.0, 1.0);
+    font_size.set_digits(0);
+    font_size.set_numeric(true);
+    font_size.set_value(font_size_pt(&value.borrow().font).clamp(6.0, 48.0));
+    font_size.set_tooltip_text(Some("字号（pt）"));
+    font_row.append(&font_button);
+    font_row.append(&font_size);
+    colors.append(&form_row("字体与字号", &font_row));
 
     // Visual ThemePicker: search + light/dark filter + color-swatch list
     let all_themes = themes();
@@ -760,13 +1263,36 @@ pub fn dialog(
     preview_background.widget().add_css_class("preview-frame");
     controls.append(&preview_background.widget());
 
+    // Keep preview visible on appearance/background pages; give full vertical space to terminal/shortcuts/about.
+    {
+        let stack = stack.clone();
+        let preview_header = preview_header.clone();
+        let preview_widget = preview_background.widget();
+        let scroll = scroll.clone();
+        nav_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else {
+                return;
+            };
+            let id = row.widget_name();
+            stack.set_visible_child_name(id.as_str());
+            let show_preview = matches!(id.as_str(), "colors" | "background");
+            preview_header.set_visible(show_preview);
+            preview_widget.set_visible(show_preview);
+            scroll.vadjustment().set_value(0.0);
+        });
+    }
+
     let error = gtk::Label::new(None);
     error.set_xalign(0.0);
     error.set_wrap(true);
-    error.add_css_class("error");
-    root.append(&error);
+    error.add_css_class("warning-label");
+    right_root.append(&error);
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_margin_start(16);
+    actions.set_margin_end(16);
+    actions.set_margin_top(8);
+    actions.set_margin_bottom(10);
     let defaults = gtk::Button::with_label("恢复默认");
     let action_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     action_spacer.set_hexpand(true);
@@ -777,7 +1303,10 @@ pub fn dialog(
     actions.append(&action_spacer);
     actions.append(&cancel);
     actions.append(&save);
-    root.append(&actions);
+    let bottom_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    bottom_bar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    bottom_bar.append(&actions);
+    toolbar.add_bottom_bar(&bottom_bar);
 
     let refresh: Rc<dyn Fn()> = {
         let value = value.clone();
@@ -819,14 +1348,39 @@ pub fn dialog(
         let value = value.clone();
         let refresh = refresh.clone();
         let loading = loading.clone();
-        font.connect_font_desc_notify(move |button| {
+        let font_size = font_size.clone();
+        let window = window.downgrade();
+        font_button.connect_clicked(move |btn| {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let current = value.borrow().font.clone();
+            let value = value.clone();
+            let refresh = refresh.clone();
+            let loading = loading.clone();
+            let font_button = btn.clone();
+            let font_size = font_size.clone();
+            open_font_picker(window.upcast_ref(), &current, move |picked| {
+                loading.set(true);
+                value.borrow_mut().font = picked.clone();
+                font_button.set_label(&font_button_label(&picked));
+                font_size.set_value(font_size_pt(&picked).clamp(6.0, 48.0));
+                loading.set(false);
+                refresh();
+            });
+        });
+    }
+    {
+        let value = value.clone();
+        let refresh = refresh.clone();
+        let loading = loading.clone();
+        font_size.connect_value_changed(move |spin| {
             if loading.get() {
                 return;
             }
-            if let Some(desc) = button.font_desc() {
-                value.borrow_mut().font = desc.to_string();
-                refresh();
-            }
+            let updated = with_font_size(&value.borrow().font, spin.value());
+            value.borrow_mut().font = updated;
+            refresh();
         });
     }
     {
@@ -1109,7 +1663,8 @@ pub fn dialog(
         let loading = loading.clone();
         let sync_image_controls = sync_image_controls.clone();
         let blur_timer = blur_timer.clone();
-        let font = font.clone();
+        let font_button = font_button.clone();
+        let font_size = font_size.clone();
         let theme_list = theme_list.clone();
         let row_by_key = row_by_key.clone();
         let interface = interface.clone();
@@ -1122,15 +1677,16 @@ pub fn dialog(
         let blur = blur.clone();
         let image_on_terminal = image_on_terminal.clone();
         let image_name = image_name.clone();
+        let scrollback_spin = scrollback_spin.clone();
+        let shortcut_fields = shortcut_fields.clone();
         defaults.connect_clicked(move |_| {
             if let Some(id) = blur_timer.borrow_mut().take() {
                 id.remove();
             }
             loading.set(true);
             *value.borrow_mut() = defaults_value.clone();
-            font.set_font_desc(&gtk::pango::FontDescription::from_string(
-                &defaults_value.font,
-            ));
+            font_button.set_label(&font_button_label(&defaults_value.font));
+            font_size.set_value(font_size_pt(&defaults_value.font).clamp(6.0, 48.0));
             if let Some(row) = row_by_key.get(&defaults_value.theme) {
                 theme_list.select_row(Some(row));
             }
@@ -1148,6 +1704,9 @@ pub fn dialog(
             image_on_terminal.set_active(defaults_value.background_on_terminal);
             image_name.set_text("");
             sync_image_controls(&defaults_value);
+            scrollback_spin
+                .set_value(crate::preferences::Preferences::default().scrollback_lines as f64);
+            crate::preferences::reset_shortcut_fields(&shortcut_fields);
             loading.set(false);
             refresh();
         });
@@ -1160,6 +1719,8 @@ pub fn dialog(
         let save_callback = save_callback.clone();
         let blur_timer = blur_timer.clone();
         let refresh = refresh.clone();
+        let scrollback_spin = scrollback_spin.clone();
+        let shortcut_fields = shortcut_fields.clone();
         save.connect_clicked(move |_| {
             if let Some(id) = blur_timer.borrow_mut().take() {
                 id.remove();
@@ -1174,12 +1735,25 @@ pub fn dialog(
                 error.set_text(&preview_background.error());
                 return;
             }
-            if let Err(message) = settings.validate().and_then(|_| settings.save()) {
+            let prefs = crate::preferences::collect_preferences(&scrollback_spin, &shortcut_fields);
+            if let Err(message) = settings.validate() {
+                error.set_text(&format!("保存失败：{message}"));
+                return;
+            }
+            if let Err(message) = prefs.validate() {
+                error.set_text(&format!("保存失败：{message}"));
+                return;
+            }
+            if let Err(message) = settings.save() {
+                error.set_text(&format!("保存失败：{message}"));
+                return;
+            }
+            if let Err(message) = prefs.save() {
                 error.set_text(&format!("保存失败：{message}"));
                 return;
             }
             saved.set(true);
-            save_callback(settings);
+            save_callback(settings, prefs);
             if let Some(window) = window.upgrade() {
                 window.close();
             }
@@ -1189,6 +1763,11 @@ pub fn dialog(
     window.connect_close_request(move |_| {
         if let Some(id) = blur_timer_close.borrow_mut().take() {
             id.remove();
+        }
+        if let (Some(parent), Some(handler)) =
+            (parent_weak.upgrade(), parent_destroy_id.borrow_mut().take())
+        {
+            parent.disconnect(handler);
         }
         DIALOGS.with(|dialogs| {
             dialogs.borrow_mut().remove(&parent_id);
@@ -1209,14 +1788,36 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
     dialog(
         parent,
         Appearance::default(),
+        crate::preferences::Preferences::default(),
         move |settings| *observed.borrow_mut() = settings,
-        |_| {},
+        |_, _| {},
     );
     let window = DIALOGS.with(|dialogs| {
         dialogs.borrow()[&(parent.as_ptr() as usize)]
             .upgrade()
             .unwrap()
     });
+    // Must be a truly independent, non-modal top-level window.
+    assert!(
+        window.transient_for().is_none(),
+        "settings must be an independent window"
+    );
+    assert!(!window.is_modal(), "settings must be non-modal");
+    // Re-opening must reuse the exact same window instance.
+    dialog(
+        parent,
+        Appearance::default(),
+        crate::preferences::Preferences::default(),
+        |_| {},
+        |_, _| {},
+    );
+    let reused = DIALOGS.with(|dialogs| {
+        dialogs.borrow()[&(parent.as_ptr() as usize)]
+            .upgrade()
+            .unwrap()
+    });
+    assert_eq!(window, reused, "settings window must be reused");
+
     let context = glib::MainContext::default();
     let settle = || {
         for _ in 0..30 {
@@ -1227,37 +1828,58 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
         }
     };
     settle();
-    let root = window.child().unwrap();
-    let scroll = root
-        .first_child()
+
+    fn find_widgets(root: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
+        out.push(root.clone());
+        let mut child = root.first_child();
+        while let Some(w) = child {
+            find_widgets(&w, out);
+            child = w.next_sibling();
+        }
+    }
+    let mut all = Vec::new();
+    find_widgets(window.upcast_ref(), &mut all);
+    let nav_list = all
+        .iter()
+        .find_map(|w| {
+            w.clone()
+                .downcast::<gtk::ListBox>()
+                .ok()
+                .filter(|l| l.has_css_class("settings-nav"))
+        })
+        .unwrap();
+    let stack = all
+        .iter()
+        .find_map(|w| w.clone().downcast::<gtk::Stack>().ok())
+        .unwrap();
+    let scroll = stack
+        .ancestor(gtk::ScrolledWindow::static_type())
         .unwrap()
         .downcast::<gtk::ScrolledWindow>()
         .unwrap();
-    let controls = scroll
-        .child()
-        .unwrap()
-        .downcast::<gtk::Viewport>()
-        .unwrap()
-        .child()
-        .unwrap();
-    let tabs = controls
-        .first_child()
-        .unwrap()
-        .downcast::<gtk::Notebook>()
-        .unwrap();
-    assert_eq!(tabs.n_pages(), 2);
-    assert_eq!(
-        tabs.tab_label_text(&tabs.nth_page(Some(0)).unwrap())
-            .as_deref(),
-        Some("字体与配色")
-    );
-    assert_eq!(
-        tabs.tab_label_text(&tabs.nth_page(Some(1)).unwrap())
-            .as_deref(),
-        Some("背景效果")
-    );
-    tabs.set_current_page(Some(1));
+    let controls = stack.parent().unwrap();
+
+    // Verify all 5 settings navigation pages exist and switch cleanly.
+    let mut nav_rows = Vec::new();
+    let mut row = nav_list.first_child();
+    while let Some(w) = row {
+        if let Ok(r) = w.clone().downcast::<gtk::ListBoxRow>() {
+            nav_rows.push(r);
+        }
+        row = w.next_sibling();
+    }
+    assert_eq!(nav_rows.len(), 5);
+    for (idx, expected_id) in ["colors", "background", "terminal", "shortcuts", "about"]
+        .iter()
+        .enumerate()
+    {
+        nav_list.select_row(Some(&nav_rows[idx]));
+        settle();
+        assert_eq!(stack.visible_child_name().as_deref(), Some(*expected_id));
+    }
+    nav_list.select_row(Some(&nav_rows[1]));
     settle();
+
     fn find_choose(widget: &gtk::Widget) -> Option<gtk::Button> {
         if let Ok(button) = widget.clone().downcast::<gtk::Button>() {
             if button.label().as_deref() == Some("选择图片…") {
@@ -1345,7 +1967,7 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
         texture.download(&mut bytes, stride);
         bytes
     };
-    let effects = tabs.nth_page(Some(1)).unwrap();
+    let effects = stack.child_by_name("background").unwrap();
     let mut scales = Vec::new();
     let mut row = effects.first_child();
     while let Some(widget) = row {
@@ -1382,30 +2004,20 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
         sharp != pixels(),
         "blur must update the image without recreating the dialog"
     );
-    tabs.set_current_page(Some(0));
+    nav_list.select_row(Some(&nav_rows[0]));
     settle();
     assert!(
         preview.is_visible() && picture.is_visible(),
-        "both tabs share the live image preview"
+        "both appearance pages share the live image preview"
     );
-    tabs.set_current_page(Some(1));
+    nav_list.select_row(Some(&nav_rows[1]));
     settle();
-    assert_eq!(
-        root.last_child()
-            .unwrap()
-            .prev_sibling()
-            .unwrap()
-            .downcast::<gtk::Label>()
-            .unwrap()
-            .text(),
-        ""
-    );
-    for height in [690, 480] {
-        window.set_default_size(660, height);
+    for height in [740, 520] {
+        window.set_default_size(880, height);
         scroll.vadjustment().set_value(0.0);
         settle();
         assert!(
-            scroll.height() >= height - 180,
+            scroll.height() >= height - 220,
             "appearance controls have no usable viewport: {}",
             scroll.height()
         );
@@ -1415,11 +2027,9 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
             .compute_bounds(&scroll)
             .unwrap();
         assert!(first.y() >= 0.0 && first.y() + first.height() <= scroll.height() as f32);
-        let actions = root.last_child().unwrap().compute_bounds(&window).unwrap();
-        assert!(actions.y() + actions.height() <= window.height() as f32);
         if let Some(path) = std::env::var_os("ZTERM_APPEARANCE_SCREENSHOT") {
             let mut path = std::path::PathBuf::from(path);
-            if height == 480 {
+            if height == 520 {
                 path.set_extension("small.png");
             }
             let paintable = gtk::WidgetPaintable::new(Some(&window));
@@ -1472,4 +2082,58 @@ pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
         previewed.borrow().background_blur,
         Appearance::default().background_blur
     );
+
+    // Regression: opening the font picker must pre-select the current font instead of index 0.
+    let font_map = parent.pango_context().font_map().unwrap();
+    let mut families = font_map.list_families();
+    families.sort_by(|a, b| {
+        a.name()
+            .to_lowercase()
+            .cmp(&b.name().to_lowercase())
+            .then_with(|| a.name().cmp(&b.name()))
+    });
+    if let Some((expected_idx, fam)) = families
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(idx, f)| *idx > 0 && f.is_monospace())
+    {
+        let target_font = format!("{} Bold 15", fam.name());
+        let picked = Rc::new(RefCell::new(None::<String>));
+        let picked_out = picked.clone();
+        let picker = open_font_picker(parent.upcast_ref(), &target_font, move |value| {
+            *picked_out.borrow_mut() = Some(value);
+        });
+        settle();
+        let mut all = Vec::new();
+        find_widgets(picker.upcast_ref(), &mut all);
+        let family_list = all
+            .iter()
+            .find_map(|w| w.clone().downcast::<gtk::ListBox>().ok())
+            .unwrap();
+        let selected_row = family_list
+            .selected_row()
+            .expect("current font must be selected");
+        assert_eq!(
+            selected_row.widget_name().as_str(),
+            expected_idx.to_string(),
+            "font picker must select the current font instead of resetting to index 0"
+        );
+        let choose_btn = all
+            .iter()
+            .find_map(|w| {
+                w.clone()
+                    .downcast::<gtk::Button>()
+                    .ok()
+                    .filter(|b| b.label().as_deref() == Some("选择"))
+            })
+            .unwrap();
+        choose_btn.emit_clicked();
+        settle();
+        let result = picked.borrow().clone().expect("font selection returned");
+        assert!(
+            result.contains(fam.name().as_str()) && result.ends_with(" 15"),
+            "unexpected picked font: {result}"
+        );
+    }
 }

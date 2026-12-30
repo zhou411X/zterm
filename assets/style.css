@@ -10,6 +10,12 @@
 .zterm .warning-label { color: @accent; font-weight: 600; }
 .zterm .sidebar { border-right: 1px solid @border_subtle; }
 .zterm .statusbar { border-top: 1px solid @border_subtle; padding: 6px 12px; }
+.zterm .quota-pill {
+  background: @elevated; color: @foreground;
+  border: 1px solid @border_subtle; border-radius: 999px;
+  padding: 1px 8px; font-size: 11px;
+}
+.zterm .quota-pill-dim { color: @subtext; }
 .zterm .navigation-sidebar, .zterm .navigation-sidebar row,
 .zterm .sessions, .zterm .sessions > header { background: transparent; color: @foreground; }
 .zterm .navigation-sidebar row { border-radius: 6px; margin: 1px 0; }
@@ -73,6 +79,17 @@
 .zterm .theme-picker-list { background: @crust; }
 .zterm .theme-picker-list row { padding: 4px 8px; border-radius: 4px; }
 .zterm .theme-picker-list row:selected {
+  background: @selection; color: @foreground;
+  box-shadow: inset 3px 0 @accent;
+}
+.zterm .settings-nav {
+  background: @surface; border-right: 1px solid @border_subtle; padding: 6px;
+}
+.zterm .settings-nav row {
+  padding: 6px 10px; border-radius: 6px; margin: 2px 0; background: transparent;
+}
+.zterm .settings-nav row:hover { background: @hover; }
+.zterm .settings-nav row:selected {
   background: @selection; color: @foreground;
   box-shadow: inset 3px 0 @accent;
 }

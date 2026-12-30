@@ -168,42 +168,9 @@ fn display_shortcut(value: &str) -> String {
         .unwrap_or_else(|| "未设置".into())
 }
 
-pub fn dialog(
-    parent: &gtk::ApplicationWindow,
-    initial: Preferences,
-    shortcuts_page: bool,
-    save: impl Fn(Preferences) + 'static,
-) -> adw::Window {
-    let dialog = adw::Window::builder()
-        .title("终端与快捷键设置")
-        .transient_for(parent)
-        .modal(true)
-        .default_width(600)
-        .default_height(580)
-        .build();
-    dialog.add_css_class("zterm-ui");
-
-    let toolbar = adw::ToolbarView::new();
-    let header = adw::HeaderBar::new();
-    header.set_show_end_title_buttons(false);
-    header.set_show_start_title_buttons(false);
-    let cancel = gtk::Button::with_label("取消");
-    let accept = gtk::Button::with_label("保存");
-    accept.add_css_class("suggested-action");
-    header.pack_start(&cancel);
-    header.pack_end(&accept);
-
-    let stack = adw::ViewStack::new();
-    let switcher = adw::ViewSwitcher::builder()
-        .stack(&stack)
-        .policy(adw::ViewSwitcherPolicy::Wide)
-        .build();
-    header.set_title_widget(Some(&switcher));
-    toolbar.add_top_bar(&header);
-
-    // Terminal page using AdwPreferencesGroup + AdwSpinRow
+pub fn build_terminal_page(initial: &Preferences) -> (gtk::Box, adw::SpinRow) {
     let terminal_page = gtk::Box::new(gtk::Orientation::Vertical, 16);
-    margins(&terminal_page, 18);
+    margins(&terminal_page, 16);
     let term_group = adw::PreferencesGroup::builder()
         .title("终端行为")
         .description("默认 9999 行；0 表示不保留滚动历史。保存后立即应用于所有会话，减少行数会丢弃超出范围的旧内容。")
@@ -225,13 +192,19 @@ pub fn dialog(
     bell_row.add_suffix(&bell_badge);
     term_group.add(&bell_row);
     terminal_page.append(&term_group);
+    (terminal_page, lines)
+}
 
-    let term_view = stack.add_titled(&terminal_page, Some("terminal"), "终端");
-    term_view.set_icon_name(Some("zterm-scroll-symbolic"));
+pub type ShortcutFields = Vec<(
+    String,
+    Rc<std::cell::RefCell<String>>,
+    gtk::Button,
+    Rc<Cell<bool>>,
+)>;
 
-    // Shortcuts page using AdwPreferencesGroup + AdwActionRow
+pub fn build_shortcuts_page(initial: &Preferences) -> (gtk::Box, Rc<ShortcutFields>) {
     let keys_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    margins(&keys_box, 18);
+    margins(&keys_box, 16);
     let keys_group = adw::PreferencesGroup::builder()
         .title("快捷键")
         .description("点击右侧按键后按下新组合。Esc 取消录入，Backspace / Delete 清除。")
@@ -240,7 +213,7 @@ pub fn dialog(
     reset.set_valign(gtk::Align::Center);
     keys_group.set_header_suffix(Some(&reset));
 
-    let mut fields = Vec::new();
+    let mut fields: ShortcutFields = Vec::new();
     for (id, title, default) in SHORTCUTS {
         let row = adw::ActionRow::builder().title(*title).build();
         let value = Rc::new(std::cell::RefCell::new(
@@ -303,6 +276,73 @@ pub fn dialog(
         fields.push((id.to_string(), value, button, capturing));
     }
     keys_box.append(&keys_group);
+    let fields = Rc::new(fields);
+    let resetting = fields.clone();
+    reset.connect_clicked(move |_| reset_shortcut_fields(&resetting));
+    (keys_box, fields)
+}
+
+pub fn reset_shortcut_fields(fields: &ShortcutFields) {
+    let defaults = Preferences::default();
+    for (id, value, button, active) in fields.iter() {
+        *value.borrow_mut() = defaults.shortcuts[id].clone();
+        active.set(false);
+        button.set_label(&display_shortcut(&value.borrow()));
+    }
+}
+
+pub fn collect_preferences(lines: &adw::SpinRow, fields: &ShortcutFields) -> Preferences {
+    lines.update();
+    Preferences {
+        scrollback_lines: lines.value().round().clamp(0.0, 1_000_000.0) as u32,
+        shortcuts: fields
+            .iter()
+            .map(|(id, value, _, _)| (id.clone(), value.borrow().clone()))
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+pub fn dialog(
+    parent: &gtk::ApplicationWindow,
+    initial: Preferences,
+    shortcuts_page: bool,
+    save: impl Fn(Preferences) + 'static,
+) -> adw::Window {
+    let dialog = adw::Window::builder()
+        .title("终端与快捷键设置")
+        .modal(false)
+        .default_width(600)
+        .default_height(580)
+        .build();
+    if let Some(app) = parent.application() {
+        dialog.set_application(Some(&app));
+    }
+    dialog.add_css_class("zterm-ui");
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_show_end_title_buttons(false);
+    header.set_show_start_title_buttons(false);
+    let cancel = gtk::Button::with_label("取消");
+    let accept = gtk::Button::with_label("保存");
+    accept.add_css_class("suggested-action");
+    header.pack_start(&cancel);
+    header.pack_end(&accept);
+
+    let stack = adw::ViewStack::new();
+    let switcher = adw::ViewSwitcher::builder()
+        .stack(&stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .build();
+    header.set_title_widget(Some(&switcher));
+    toolbar.add_top_bar(&header);
+
+    let (terminal_page, lines) = build_terminal_page(&initial);
+    let term_view = stack.add_titled(&terminal_page, Some("terminal"), "终端");
+    term_view.set_icon_name(Some("zterm-scroll-symbolic"));
+
+    let (keys_box, fields) = build_shortcuts_page(&initial);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
@@ -328,16 +368,6 @@ pub fn dialog(
     toolbar.set_content(Some(&body));
     dialog.set_content(Some(&toolbar));
 
-    let fields = Rc::new(fields);
-    let resetting = fields.clone();
-    reset.connect_clicked(move |_| {
-        let defaults = Preferences::default();
-        for (id, value, button, active) in resetting.iter() {
-            *value.borrow_mut() = defaults.shortcuts[id].clone();
-            active.set(false);
-            button.set_label(&display_shortcut(&value.borrow()));
-        }
-    });
     {
         let dialog = dialog.downgrade();
         cancel.connect_clicked(move |_| {
@@ -352,14 +382,7 @@ pub fn dialog(
         let lines = lines.clone();
         let fields = fields.clone();
         accept.connect_clicked(move |_| {
-            lines.update();
-            let value = Preferences {
-                scrollback_lines: lines.value().round().clamp(0.0, 1_000_000.0) as u32,
-                shortcuts: fields
-                    .iter()
-                    .map(|(id, value, _, _)| (id.clone(), value.borrow().clone()))
-                    .collect(),
-            };
+            let value = collect_preferences(&lines, &fields);
             if let Err(e) = value.save() {
                 error.set_text(&e);
                 return;

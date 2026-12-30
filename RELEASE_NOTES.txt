@@ -1,3 +1,23 @@
+# zterm v0.6.1
+
+新增 **Codex / AGY / Claude 三路并行额度监控**、独立设置窗口整合与字体选择器体验修复，并整理从 Python 到 Rust 的完整更新日志 `CHANGELOG.md`。
+
+## 更新内容
+- **三路并行额度监控（Codex + AGY + Claude）**：
+  - 底部状态栏并排显示 `Codex` / `AGY` / `Claude` 三个紧凑额度胶囊，悬停各胶囊查看精确已用/剩余百分比与重置倒计时，悬停仪表盘图标查看三者汇总，点击任意胶囊或图标即可并行刷新。
+  - **Codex**：沿用 `codex app-server` JSON-RPC 读取 5h / 7d 订阅额度。
+  - **AGY**：调用 `agy usage --json` 解析 `Gemini` 与 `Claude/GPT` 两组 5h / 周剩余额度与 RFC3339 重置倒计时。
+  - **Claude**：调用 `claude -p /usage --output-format json --no-session-persistence`（本地命令、零模型消耗），支持解析订阅 5h / 7d 额度，并在 API 计费/代理模式下清晰标识为 `Claude API计费`。
+  - 同步扩展标签页活动徽标：除 `[CODEX]` 外新增 `[AGY]` 与 `[CLAUDE]` 识别。
+- **独立非模态设置窗口**：点击标题栏齿轮按钮直接打开独立顶层 `adw::Window`（不附属于主窗口，可独立移动/缩放/置顶/最小化），左侧导航整合「字体与配色」「背景效果」「终端」「快捷键」「关于」五页。
+- **修复字体选择器重置问题**：替换 Ubuntu 24.04 GTK 4.14 下每次弹窗重置到首项的 `GtkFontDialog`，改用自定义 Libadwaita 字体选择器，打开时自动选中并滚动定位当前字体、字重与字号，支持仅看等宽字体筛选与实时字号微调。
+- **文档整理**：新增统一的 [CHANGELOG.md](CHANGELOG.md)，完整记录从 Python/GTK3（`v0.2.0`–`v0.2.14`）到 Rust/GTK4/Libadwaita（`v0.3.0`–`v0.6.1`）的演进历史。
+
+## 安装与验证
+- 发布安装包：`zterm_0.6.1_amd64.deb`，面向 Ubuntu 24.04 amd64，附 `SHA256SUMS`。
+- 安装或升级：`sudo apt install ./zterm_0.6.1_amd64.deb`；启动：`zterm`。
+- Release 构建零编译警告，19 项单元测试与 GTK4 回归测试全部通过，并完成本机三路并行额度实测。
+
 # zterm v0.6.0
 
 正式接入 **Libadwaita 1.5（GTK4）** 现代桌面组件体系，并彻底清理全部 GTK 4.10/4.12 弃用警告（零编译警告）。
