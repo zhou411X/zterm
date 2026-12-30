@@ -79,6 +79,18 @@
 .zterm .preview-frame {
   background: @crust; border: 1px solid @border; border-radius: 6px;
 }
+.zterm list.boxed-list {
+  background: @elevated; border: 1px solid @border_subtle; border-radius: 10px;
+}
+.zterm list.boxed-list > row {
+  background: transparent; border-color: @border_subtle;
+}
+.zterm toast {
+  background: @elevated; color: @foreground; border: 1px solid @border;
+}
+.zterm viewswitcher button:checked {
+  background: @selection; color: @foreground;
+}
 .zterm separator { background: @border_subtle; }
 .zterm scrollbar trough { background: @crust; }
 .zterm scrollbar slider { background: @border; border-radius: 4px; }

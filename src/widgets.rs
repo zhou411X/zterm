@@ -1,4 +1,4 @@
-use gtk::prelude::*;
+use adw::prelude::*;
 use std::path::PathBuf;
 use std::sync::{mpsc, OnceLock};
 
@@ -172,16 +172,14 @@ pub fn margins(widget: &impl IsA<gtk::Widget>, value: i32) {
 }
 
 pub fn message(parent: &gtk::ApplicationWindow, title: &str, detail: &str) {
-    let dialog = gtk::MessageDialog::builder()
-        .transient_for(parent)
-        .modal(false)
-        .message_type(gtk::MessageType::Error)
-        .buttons(gtk::ButtonsType::Close)
-        .text(title)
-        .secondary_text(detail)
+    let dialog = adw::AlertDialog::builder()
+        .heading(title)
+        .body(detail)
+        .default_response("close")
+        .close_response("close")
         .build();
-    dialog.connect_response(|dialog, _| dialog.close());
-    dialog.present();
+    dialog.add_response("close", "关闭");
+    dialog.present(parent);
 }
 
 pub fn confirm(
@@ -190,24 +188,21 @@ pub fn confirm(
     detail: &str,
     yes: impl Fn() + 'static,
 ) {
-    let dialog = gtk::MessageDialog::builder()
-        .transient_for(parent)
-        .modal(true)
-        .message_type(gtk::MessageType::Question)
-        .buttons(gtk::ButtonsType::None)
-        .text(title)
-        .secondary_text(detail)
+    let dialog = adw::AlertDialog::builder()
+        .heading(title)
+        .body(detail)
+        .default_response("cancel")
+        .close_response("cancel")
         .build();
-    dialog.add_button("取消", gtk::ResponseType::Cancel);
-    dialog.add_button("确认", gtk::ResponseType::Accept);
-    dialog.set_default_response(gtk::ResponseType::Cancel);
-    dialog.connect_response(move |dialog, response| {
-        dialog.close();
-        if response == gtk::ResponseType::Accept {
+    dialog.add_response("cancel", "取消");
+    dialog.add_response("confirm", "确认");
+    dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
+    dialog.connect_response(None, move |_, response| {
+        if response == "confirm" {
             yes();
         }
     });
-    dialog.present();
+    dialog.present(parent);
 }
 
 pub fn background<T: Send + 'static>(
@@ -246,28 +241,59 @@ pub fn prompt(
     initial: &str,
     accept: impl Fn(String) + 'static,
 ) {
-    let dialog = gtk::Dialog::builder()
+    let dialog = adw::Window::builder()
         .title(title)
         .transient_for(parent)
         .modal(false)
         .default_width(440)
+        .resizable(false)
         .build();
-    dialog.add_button("取消", gtk::ResponseType::Cancel);
-    dialog.add_button("确认", gtk::ResponseType::Accept);
-    let area = dialog.content_area();
+    dialog.add_css_class("zterm-ui");
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_show_end_title_buttons(false);
+    header.set_show_start_title_buttons(false);
+    let cancel = gtk::Button::with_label("取消");
+    let ok = gtk::Button::with_label("确认");
+    ok.add_css_class("suggested-action");
+    header.pack_start(&cancel);
+    header.pack_end(&ok);
+    toolbar.add_top_bar(&header);
+    let area = gtk::Box::new(gtk::Orientation::Vertical, 12);
     margins(&area, 20);
-    area.set_spacing(12);
     let explanation = label(detail, "dim-label");
     explanation.set_wrap(true);
     area.append(&explanation);
     let entry = gtk::Entry::new();
     entry.set_text(initial);
     area.append(&entry);
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
-            accept(entry.text().to_string());
+    toolbar.set_content(Some(&area));
+    dialog.set_content(Some(&toolbar));
+    let accept = std::rc::Rc::new(accept);
+    {
+        let dialog = dialog.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        });
+    }
+    let submit = {
+        let dialog = dialog.downgrade();
+        let entry = entry.clone();
+        let accept = accept.clone();
+        move || {
+            let text = entry.text().to_string();
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+            accept(text);
         }
-        dialog.close();
-    });
+    };
+    {
+        let submit = submit.clone();
+        ok.connect_clicked(move |_| submit());
+    }
+    entry.connect_activate(move |_| submit());
     dialog.present();
 }

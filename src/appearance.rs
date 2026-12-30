@@ -484,8 +484,11 @@ pub fn dialog(
     tabs.append_page(&effects, Some(&gtk::Label::new(Some("背景效果"))));
     controls.append(&tabs);
 
-    let font = gtk::FontButton::new();
-    font.set_font(&value.borrow().font);
+    let font_dialog = gtk::FontDialog::new();
+    let font = gtk::FontDialogButton::new(Some(font_dialog));
+    font.set_font_desc(&gtk::pango::FontDescription::from_string(
+        &value.borrow().font,
+    ));
     colors.append(&form_row("字体与字号", &font));
 
     // Visual ThemePicker: search + light/dark filter + color-swatch list
@@ -596,14 +599,22 @@ pub fn dialog(
     }
 
     let interface_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let interface = gtk::ComboBoxText::new();
-    interface.set_hexpand(true);
-    interface.append(Some("follow-terminal"), "跟随终端配色（推荐）");
-    interface.append(Some("system"), "跟随系统外观");
+    let mut interface_ids: Vec<String> = vec!["follow-terminal".into(), "system".into()];
+    let mut interface_labels: Vec<String> =
+        vec!["跟随终端配色（推荐）".into(), "跟随系统外观".into()];
     for (key, item) in &all_themes {
-        interface.append(Some(key), &item.name);
+        interface_ids.push(key.clone());
+        interface_labels.push(item.name.clone());
     }
-    interface.set_active_id(Some(&value.borrow().interface_theme));
+    let interface_str_refs: Vec<&str> = interface_labels.iter().map(String::as_str).collect();
+    let interface = gtk::DropDown::from_strings(&interface_str_refs);
+    interface.set_hexpand(true);
+    let initial_iface_idx = interface_ids
+        .iter()
+        .position(|id| id == &value.borrow().interface_theme)
+        .unwrap_or(0) as u32;
+    interface.set_selected(initial_iface_idx);
+    let interface_ids = Rc::new(interface_ids);
     let swatch_state: Rc<RefCell<Option<(String, String, String)>>> = Rc::new(RefCell::new(None));
     let iface_swatch = interface_swatch(swatch_state.clone());
     interface_row.append(&interface);
@@ -611,11 +622,12 @@ pub fn dialog(
     colors.append(&form_row("界面主题", &interface_row));
 
     let custom_colors = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let foreground = gtk::ColorButton::new();
+    let color_dialog = gtk::ColorDialog::builder().with_alpha(false).build();
+    let foreground = gtk::ColorDialogButton::new(Some(color_dialog.clone()));
     foreground.set_rgba(&rgba(&value.borrow().foreground));
-    let background = gtk::ColorButton::new();
+    let background = gtk::ColorDialogButton::new(Some(color_dialog.clone()));
     background.set_rgba(&rgba(&value.borrow().background));
-    let cursor = gtk::ColorButton::new();
+    let cursor = gtk::ColorDialogButton::new(Some(color_dialog));
     cursor.set_rgba(&rgba(&value.borrow().cursor));
     for (caption, btn) in [
         ("文字", &foreground),
@@ -807,12 +819,12 @@ pub fn dialog(
         let value = value.clone();
         let refresh = refresh.clone();
         let loading = loading.clone();
-        font.connect_font_set(move |button| {
+        font.connect_font_desc_notify(move |button| {
             if loading.get() {
                 return;
             }
-            if let Some(font) = button.font() {
-                value.borrow_mut().font = font.to_string();
+            if let Some(desc) = button.font_desc() {
+                value.borrow_mut().font = desc.to_string();
                 refresh();
             }
         });
@@ -857,12 +869,13 @@ pub fn dialog(
         let value = value.clone();
         let refresh = refresh.clone();
         let loading = loading.clone();
-        interface.connect_changed(move |combo| {
+        let interface_ids = interface_ids.clone();
+        interface.connect_selected_notify(move |dropdown| {
             if loading.get() {
                 return;
             }
-            if let Some(name) = combo.active_id() {
-                value.borrow_mut().interface_theme = name.to_string();
+            if let Some(name) = interface_ids.get(dropdown.selected() as usize) {
+                value.borrow_mut().interface_theme = name.clone();
                 refresh();
             }
         });
@@ -871,7 +884,7 @@ pub fn dialog(
         let value = value.clone();
         let refresh = refresh.clone();
         let loading = loading.clone();
-        button.connect_color_set(move |button| {
+        button.connect_rgba_notify(move |button| {
             if loading.get() {
                 return;
             }
@@ -1100,6 +1113,7 @@ pub fn dialog(
         let theme_list = theme_list.clone();
         let row_by_key = row_by_key.clone();
         let interface = interface.clone();
+        let interface_ids = interface_ids.clone();
         let foreground = foreground.clone();
         let background = background.clone();
         let cursor = cursor.clone();
@@ -1114,11 +1128,17 @@ pub fn dialog(
             }
             loading.set(true);
             *value.borrow_mut() = defaults_value.clone();
-            font.set_font(&defaults_value.font);
+            font.set_font_desc(&gtk::pango::FontDescription::from_string(
+                &defaults_value.font,
+            ));
             if let Some(row) = row_by_key.get(&defaults_value.theme) {
                 theme_list.select_row(Some(row));
             }
-            interface.set_active_id(Some(&defaults_value.interface_theme));
+            let idx = interface_ids
+                .iter()
+                .position(|id| id == &defaults_value.interface_theme)
+                .unwrap_or(0) as u32;
+            interface.set_selected(idx);
             foreground.set_rgba(&rgba(&defaults_value.foreground));
             background.set_rgba(&rgba(&defaults_value.background));
             cursor.set_rgba(&rgba(&defaults_value.cursor));
@@ -1182,6 +1202,7 @@ pub fn dialog(
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 pub fn verify_dialog_layout(parent: &gtk::ApplicationWindow) {
     let previewed = Rc::new(RefCell::new(Appearance::default()));
     let observed = previewed.clone();

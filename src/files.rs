@@ -910,6 +910,7 @@ fn task_title(task: &Task) -> String {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 pub fn verify_file_choosers(window: &gtk::ApplicationWindow) {
     use std::time::Instant;
     let context = glib::MainContext::default();

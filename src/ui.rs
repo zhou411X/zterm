@@ -7,7 +7,8 @@ use crate::{
     terminal_search::TerminalSearch,
     widgets::*,
 };
-use gtk::{gdk, prelude::*};
+use adw::prelude::*;
+use gtk::gdk;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -65,7 +66,8 @@ pub struct Workbench {
     status: gtk::Label,
     quota: gtk::Label,
     quota_pending: Cell<bool>,
-    subtitle: gtk::Label,
+    window_title: adw::WindowTitle,
+    toasts: adw::ToastOverlay,
     file_panel: Rc<FilePanel>,
     file_reveal: gtk::Revealer,
     provider: gtk::CssProvider,
@@ -75,7 +77,7 @@ pub struct Workbench {
 }
 
 impl Workbench {
-    pub fn new(app: &gtk::Application) -> Rc<Self> {
+    pub fn new(app: &impl IsA<gtk::Application>) -> Rc<Self> {
         let loaded = Config::load();
         let load_error = loaded.as_ref().err().cloned();
         let config = loaded.unwrap_or_else(|_| Config {
@@ -96,15 +98,9 @@ impl Workbench {
             .build();
         register_icons(&WidgetExt::display(&window));
         window.add_css_class("zterm");
-        let header = gtk::HeaderBar::new();
-        let brand = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        brand.append(&gtk::Image::from_icon_name("zterm-terminal-symbolic"));
-        let titles = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        titles.append(&label("zTerm", "title"));
-        let subtitle = label("终端与远程工作空间", "dim-label");
-        titles.append(&subtitle);
-        brand.append(&titles);
-        header.set_title_widget(Some(&brand));
+        let header = adw::HeaderBar::new();
+        let window_title = adw::WindowTitle::new("zTerm", "终端与远程工作空间");
+        header.set_title_widget(Some(&window_title));
         let sidebar_toggle = icon("zterm-sidebar-symbolic", "显示或隐藏服务器栏");
         header.pack_start(&sidebar_toggle);
         let new_button = icon("zterm-plus-symbolic", "新建会话 · Ctrl+Shift+T");
@@ -186,25 +182,23 @@ impl Workbench {
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
         stack.set_vexpand(true);
-        let welcome = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        welcome.set_valign(gtk::Align::Center);
-        welcome.set_halign(gtk::Align::Center);
-        let welcome_icon = gtk::Image::from_icon_name("zterm-terminal-symbolic");
-        welcome_icon.set_pixel_size(64);
-        welcome.append(&welcome_icon);
-        welcome.append(&label("从这里开始工作", "welcome-title"));
-        welcome.append(&label(
-            "本地终端与远程服务器，保持在同一个工作空间。",
-            "dim-label",
-        ));
+        let welcome = adw::StatusPage::builder()
+            .icon_name("zterm-terminal-symbolic")
+            .title("从这里开始工作")
+            .description("本地终端与远程服务器，保持在同一个工作空间。")
+            .build();
+        let welcome_actions = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        welcome_actions.set_halign(gtk::Align::Center);
         let local_button = gtk::Button::with_label("打开本地终端");
         local_button.add_css_class("suggested-action");
+        local_button.add_css_class("pill");
         local_button.set_halign(gtk::Align::Center);
-        welcome.append(&local_button);
-        welcome.append(&label(
+        welcome_actions.append(&local_button);
+        welcome_actions.append(&label(
             "点击左上角 + 新建会话   ·   设置中可修改快捷键",
             "dim-label",
         ));
+        welcome.set_child(Some(&welcome_actions));
         stack.add_named(&welcome, Some("welcome"));
         let file_panel = FilePanel::new(&window);
         let file_reveal = gtk::Revealer::builder()
@@ -236,7 +230,9 @@ impl Workbench {
         statusbar.append(&hint);
         root.append(&statusbar);
         let background = Background::new(&root, false);
-        window.set_child(Some(&background.widget()));
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&background.widget()));
+        window.set_child(Some(&toasts));
         let provider = gtk::CssProvider::new();
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&window),
@@ -260,7 +256,8 @@ impl Workbench {
             status,
             quota,
             quota_pending: Cell::new(false),
-            subtitle,
+            window_title,
+            toasts,
             file_panel,
             file_reveal,
             provider,
@@ -357,6 +354,7 @@ impl Workbench {
                             let font_changed = w.appearance.borrow().font != settings.font;
                             *w.appearance.borrow_mut() = settings.clone();
                             w.apply_appearance_with_scale(settings, font_changed);
+                            w.toast("已保存外观设置");
                         }
                     },
                 );
@@ -485,6 +483,12 @@ impl Workbench {
         self.update_shortcut_hint();
     }
 
+    fn toast(&self, message: &str) {
+        let toast = adw::Toast::new(message);
+        toast.set_timeout(2);
+        self.toasts.add_toast(toast);
+    }
+
     fn show_preferences(self: &Rc<Self>, shortcuts_page: bool) {
         let weak = Rc::downgrade(self);
         preferences::dialog(
@@ -494,24 +498,22 @@ impl Workbench {
             move |value| {
                 if let Some(w) = weak.upgrade() {
                     w.apply_preferences(value);
+                    w.toast("已保存终端与快捷键设置");
                 }
             },
         );
     }
 
     fn show_about(&self) {
-        let dialog = gtk::AboutDialog::builder()
-            .transient_for(&self.window)
-            .modal(true)
-            .program_name("zTerm")
+        let dialog = adw::AboutDialog::builder()
+            .application_name("zTerm")
+            .application_icon("local.zterm.App")
             .version(env!("CARGO_PKG_VERSION"))
-            .comments("终端与远程服务器工作空间\nRust · GTK4 · VTE")
+            .comments("终端与远程服务器工作空间\nRust · GTK4 · Libadwaita · VTE")
             .website("https://github.com/zhou411X/zterm")
-            .website_label("GitHub 项目主页")
             .license_type(gtk::License::Gpl30Only)
-            .logo_icon_name("local.zterm.App")
             .build();
-        dialog.present();
+        dialog.present(&self.window);
     }
 
     fn name(&self, id: &str) -> String {
@@ -568,10 +570,21 @@ impl Workbench {
             .map(|s| s.status.borrow().clone())
             .unwrap_or_else(|| "尚未连接".into());
         self.status.set_text(&format!("{name}  ·  {state}"));
-        self.subtitle.set_text(&name);
+        self.window_title.set_subtitle(&name);
         self.window.set_title(Some(&format!("{name} — zTerm")));
     }
+    fn sync_color_scheme(&self, settings: &Appearance) {
+        let manager = adw::StyleManager::default();
+        match model::interface_colors(settings) {
+            None => manager.set_color_scheme(adw::ColorScheme::Default),
+            Some(colors) if model::is_dark_color(&colors.background) => {
+                manager.set_color_scheme(adw::ColorScheme::ForceDark)
+            }
+            Some(_) => manager.set_color_scheme(adw::ColorScheme::ForceLight),
+        }
+    }
     fn preview_appearance(&self, settings: Appearance) {
+        self.sync_color_scheme(&settings);
         let mut terminal_settings = settings.clone();
         terminal_settings.font = self.appearance.borrow().font.clone();
         if settings.background_opacity < 1.0 || !settings.background_image.is_empty() {
@@ -579,7 +592,7 @@ impl Workbench {
         } else {
             self.window.remove_css_class("zterm-backdrop");
         }
-        self.provider.load_from_data(&appearance::css(&settings));
+        self.provider.load_from_string(&appearance::css(&settings));
         self.background.update(&settings);
         for group in self.groups.borrow().values() {
             for s in group.sessions.borrow().iter() {
@@ -592,12 +605,13 @@ impl Workbench {
         self.apply_appearance_with_scale(settings, false);
     }
     fn apply_appearance_with_scale(&self, settings: Appearance, reset_font_scale: bool) {
+        self.sync_color_scheme(&settings);
         if settings.background_opacity < 1.0 || !settings.background_image.is_empty() {
             self.window.add_css_class("zterm-backdrop");
         } else {
             self.window.remove_css_class("zterm-backdrop");
         }
-        self.provider.load_from_data(&appearance::css(&settings));
+        self.provider.load_from_string(&appearance::css(&settings));
         self.background.update(&settings);
         for group in self.groups.borrow().values() {
             for s in group.sessions.borrow().iter() {
@@ -1774,8 +1788,8 @@ mod tests {
         }
         config.save().unwrap();
         glib::set_prgname(Some("zterm-test"));
-        gtk::init().expect("GUI test requires a display: use xvfb-run");
-        let app = gtk::Application::builder()
+        adw::init().expect("GUI test requires a display: use xvfb-run");
+        let app = adw::Application::builder()
             .application_id("local.zterm.Test")
             .flags(gio::ApplicationFlags::NON_UNIQUE)
             .build();

@@ -1,5 +1,6 @@
 use crate::{model, widgets::*};
-use gtk::{gdk, prelude::*};
+use adw::prelude::*;
+use gtk::gdk;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
@@ -172,50 +173,76 @@ pub fn dialog(
     initial: Preferences,
     shortcuts_page: bool,
     save: impl Fn(Preferences) + 'static,
-) -> gtk::Dialog {
-    let dialog = gtk::Dialog::builder()
-        .title("设置")
+) -> adw::Window {
+    let dialog = adw::Window::builder()
+        .title("终端与快捷键设置")
         .transient_for(parent)
         .modal(true)
-        .default_width(580)
-        .default_height(560)
+        .default_width(600)
+        .default_height(580)
         .build();
-    dialog.add_button("取消", gtk::ResponseType::Cancel);
-    dialog.add_button("保存", gtk::ResponseType::Accept);
-    let area = dialog.content_area();
-    margins(&area, 16);
-    area.set_spacing(12);
-    let notebook = gtk::Notebook::new();
-    notebook.set_vexpand(true);
-    let terminal = gtk::Box::new(gtk::Orientation::Vertical, 16);
-    margins(&terminal, 16);
-    terminal.append(&label("滚动缓冲区（行）", "heading"));
-    let lines = gtk::SpinButton::with_range(0.0, 1_000_000.0, 100.0);
-    lines.set_increments(1.0, 1000.0);
+    dialog.add_css_class("zterm-ui");
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_show_end_title_buttons(false);
+    header.set_show_start_title_buttons(false);
+    let cancel = gtk::Button::with_label("取消");
+    let accept = gtk::Button::with_label("保存");
+    accept.add_css_class("suggested-action");
+    header.pack_start(&cancel);
+    header.pack_end(&accept);
+
+    let stack = adw::ViewStack::new();
+    let switcher = adw::ViewSwitcher::builder()
+        .stack(&stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .build();
+    header.set_title_widget(Some(&switcher));
+    toolbar.add_top_bar(&header);
+
+    // Terminal page using AdwPreferencesGroup + AdwSpinRow
+    let terminal_page = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    margins(&terminal_page, 18);
+    let term_group = adw::PreferencesGroup::builder()
+        .title("终端行为")
+        .description("默认 9999 行；0 表示不保留滚动历史。保存后立即应用于所有会话，减少行数会丢弃超出范围的旧内容。")
+        .build();
+    let lines = adw::SpinRow::with_range(0.0, 1_000_000.0, 100.0);
+    lines.set_title("滚动缓冲区（行）");
+    lines.set_subtitle("每个会话保留的最大历史输出行数");
     lines.set_numeric(true);
     lines.set_value(initial.scrollback_lines as f64);
-    terminal.append(&lines);
-    let explanation = label("默认 9999 行；0 表示不保留滚动历史。保存后应用于所有会话。\n减少缓冲区会丢弃超出行数的旧内容。", "dim-label");
-    explanation.set_wrap(true);
-    terminal.append(&explanation);
-    terminal.append(&label("终端响铃：已关闭", "dim-label"));
-    notebook.append_page(&terminal, Some(&gtk::Label::new(Some("终端"))));
-    let keys = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    margins(&keys, 16);
-    let hint = label(
-        "点击快捷键后按下新组合。Esc 取消录入，Backspace/Delete 清除。",
-        "dim-label",
-    );
-    hint.set_wrap(true);
-    keys.append(&hint);
+    lines.adjustment().set_step_increment(1.0);
+    lines.adjustment().set_page_increment(1000.0);
+    term_group.add(&lines);
+    let bell_row = adw::ActionRow::builder()
+        .title("终端响铃")
+        .subtitle("静音模式已固定开启，避免远程输出触发系统提示音")
+        .build();
+    let bell_badge = label("已关闭", "dim-label");
+    bell_badge.set_valign(gtk::Align::Center);
+    bell_row.add_suffix(&bell_badge);
+    term_group.add(&bell_row);
+    terminal_page.append(&term_group);
+
+    let term_view = stack.add_titled(&terminal_page, Some("terminal"), "终端");
+    term_view.set_icon_name(Some("zterm-scroll-symbolic"));
+
+    // Shortcuts page using AdwPreferencesGroup + AdwActionRow
+    let keys_box = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    margins(&keys_box, 18);
+    let keys_group = adw::PreferencesGroup::builder()
+        .title("快捷键")
+        .description("点击右侧按键后按下新组合。Esc 取消录入，Backspace / Delete 清除。")
+        .build();
     let reset = gtk::Button::with_label("恢复默认快捷键");
-    keys.append(&reset);
+    reset.set_valign(gtk::Align::Center);
+    keys_group.set_header_suffix(Some(&reset));
+
     let mut fields = Vec::new();
     for (id, title, default) in SHORTCUTS {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-        let title = label(title, "body");
-        title.set_hexpand(true);
-        row.append(&title);
+        let row = adw::ActionRow::builder().title(*title).build();
         let value = Rc::new(std::cell::RefCell::new(
             initial
                 .shortcuts
@@ -224,7 +251,8 @@ pub fn dialog(
                 .unwrap_or_else(|| default.to_string()),
         ));
         let button = gtk::Button::with_label(&display_shortcut(&value.borrow()));
-        button.set_width_request(210);
+        button.set_width_request(196);
+        button.set_valign(gtk::Align::Center);
         let capturing = Rc::new(Cell::new(false));
         let active = capturing.clone();
         button.connect_clicked(move |button| {
@@ -269,21 +297,37 @@ pub fn dialog(
                 button.set_label(&display_shortcut(&stored.borrow()));
             }
         });
-        row.append(&button);
-        keys.append(&row);
+        row.add_suffix(&button);
+        row.set_activatable_widget(Some(&button));
+        keys_group.add(&row);
         fields.push((id.to_string(), value, button, capturing));
     }
+    keys_box.append(&keys_group);
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
-        .child(&keys)
+        .child(&keys_box)
         .build();
-    notebook.append_page(&scroller, Some(&gtk::Label::new(Some("快捷键"))));
-    notebook.set_current_page(Some(u32::from(shortcuts_page)));
-    area.append(&notebook);
-    let error = label("", "error");
+    let keys_view = stack.add_titled(&scroller, Some("shortcuts"), "快捷键");
+    keys_view.set_icon_name(Some("zterm-keyboard-symbolic"));
+    stack.set_visible_child_name(if shortcuts_page {
+        "shortcuts"
+    } else {
+        "terminal"
+    });
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    stack.set_vexpand(true);
+    body.append(&stack);
+    let error = label("", "warning-label");
     error.set_wrap(true);
-    area.append(&error);
+    error.set_margin_start(18);
+    error.set_margin_end(18);
+    error.set_margin_bottom(10);
+    body.append(&error);
+    toolbar.set_content(Some(&body));
+    dialog.set_content(Some(&toolbar));
+
     let fields = Rc::new(fields);
     let resetting = fields.clone();
     reset.connect_clicked(move |_| {
@@ -294,11 +338,23 @@ pub fn dialog(
             button.set_label(&display_shortcut(&value.borrow()));
         }
     });
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
+    {
+        let dialog = dialog.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        });
+    }
+    {
+        let dialog = dialog.downgrade();
+        let error = error.clone();
+        let lines = lines.clone();
+        let fields = fields.clone();
+        accept.connect_clicked(move |_| {
             lines.update();
             let value = Preferences {
-                scrollback_lines: lines.value_as_int() as u32,
+                scrollback_lines: lines.value().round().clamp(0.0, 1_000_000.0) as u32,
                 shortcuts: fields
                     .iter()
                     .map(|(id, value, _, _)| (id.clone(), value.borrow().clone()))
@@ -309,9 +365,11 @@ pub fn dialog(
                 return;
             }
             save(value);
-        }
-        dialog.close();
-    });
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        });
+    }
     dialog.present();
     dialog
 }
@@ -349,14 +407,14 @@ pub fn verify(parent: &gtk::ApplicationWindow) {
     let all = widgets(dialog.upcast_ref());
     let spin = all
         .iter()
-        .find_map(|w| w.clone().downcast::<gtk::SpinButton>().ok())
+        .find_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
         .unwrap();
     spin.set_value(4321.0);
-    let notebook = all
+    let stack = all
         .iter()
-        .find_map(|w| w.clone().downcast::<gtk::Notebook>().ok())
+        .find_map(|w| w.clone().downcast::<adw::ViewStack>().ok())
         .unwrap();
-    notebook.set_current_page(Some(1));
+    stack.set_visible_child_name("shortcuts");
     let button = all
         .iter()
         .find_map(|w| {
@@ -382,7 +440,16 @@ pub fn verify(parent: &gtk::ApplicationWindow) {
         &[&gdk::Key::F6, &0u32, &gdk::ModifierType::empty()],
     );
     assert_eq!(button.label().as_deref(), Some("F6"));
-    dialog.response(gtk::ResponseType::Accept);
+    let save_btn = all
+        .iter()
+        .find_map(|w| {
+            w.clone()
+                .downcast::<gtk::Button>()
+                .ok()
+                .filter(|b| b.label().as_deref() == Some("保存"))
+        })
+        .unwrap();
+    save_btn.emit_clicked();
     let loaded = Preferences::load().unwrap();
     assert_eq!(loaded.scrollback_lines, 4321);
     assert_eq!(
@@ -391,18 +458,28 @@ pub fn verify(parent: &gtk::ApplicationWindow) {
     );
     assert_eq!(loaded, saved.borrow().as_ref().unwrap().clone());
     let dialog = dialog_for_cancel(parent, loaded.clone());
-    let spin = widgets(dialog.upcast_ref())
-        .into_iter()
-        .find_map(|w| w.downcast::<gtk::SpinButton>().ok())
+    let all = widgets(dialog.upcast_ref());
+    let spin = all
+        .iter()
+        .find_map(|w| w.clone().downcast::<adw::SpinRow>().ok())
         .unwrap();
     spin.set_value(0.0);
-    dialog.response(gtk::ResponseType::Cancel);
+    let cancel_btn = all
+        .iter()
+        .find_map(|w| {
+            w.clone()
+                .downcast::<gtk::Button>()
+                .ok()
+                .filter(|b| b.label().as_deref() == Some("取消"))
+        })
+        .unwrap();
+    cancel_btn.emit_clicked();
     assert_eq!(Preferences::load().unwrap(), loaded);
     defaults.save().unwrap();
 }
 
 #[cfg(test)]
-fn dialog_for_cancel(parent: &gtk::ApplicationWindow, value: Preferences) -> gtk::Dialog {
+fn dialog_for_cancel(parent: &gtk::ApplicationWindow, value: Preferences) -> adw::Window {
     dialog(parent, value, false, |_| {
         panic!("Cancel must not save settings")
     })

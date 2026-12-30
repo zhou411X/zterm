@@ -1,6 +1,6 @@
 # zterm
 
-Rust + GTK4/VTE 终端与 SSH 工作台。支持按服务器分组的标签、SFTP 文件传输、42 款配色、统一 symbolic SVG 图标和实时背景预览。运行时不依赖 Python，SSH 使用系统 OpenSSH，密码保存在 libsecret 系统钥匙环。
+Rust + GTK4 + Libadwaita / VTE 终端与 SSH 工作台。支持按服务器分组的标签、SFTP 文件传输、42 款配色、统一 symbolic SVG 图标和实时背景预览。运行时不依赖 Python，SSH 使用系统 OpenSSH，密码保存在 libsecret 系统钥匙环。
 
 [下载安装包](https://github.com/zhou411X/zterm/releases/latest) · [发布说明](RELEASE_NOTES.txt) · [GPL-3.0 许可证](LICENSE)
 
@@ -10,7 +10,7 @@ Rust + GTK4/VTE 终端与 SSH 工作台。支持按服务器分组的标签、SF
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo apt install ./zterm_0.5.0_amd64.deb
+sudo apt install ./zterm_0.6.0_amd64.deb
 zterm
 ```
 
@@ -29,7 +29,7 @@ rm -- ~/.local/bin/zterm ~/.local/share/applications/local.zterm.App.desktop
 Ubuntu 24.04 系统依赖：
 
 ```sh
-sudo apt install build-essential pkg-config libgtk-4-dev libvte-2.91-gtk4-dev libsecret-1-dev
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev libsecret-1-dev
 ```
 
 使用 rustup 提供的 Rust 1.85.1（由 `rust-toolchain.toml` 固定），并保留 Cargo.lock：

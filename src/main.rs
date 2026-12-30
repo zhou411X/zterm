@@ -10,7 +10,7 @@ mod transfer;
 mod ui;
 mod widgets;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
 fn main() -> glib::ExitCode {
@@ -19,11 +19,14 @@ fn main() -> glib::ExitCode {
         return askpass();
     }
     if std::env::args().any(|a| a == "--version") {
-        println!("zterm {} (Rust / GTK4)", env!("CARGO_PKG_VERSION"));
+        println!(
+            "zterm {} (Rust / GTK4 / Libadwaita)",
+            env!("CARGO_PKG_VERSION")
+        );
         return glib::ExitCode::SUCCESS;
     }
     glib::set_application_name("zTerm");
-    let app = gtk::Application::builder()
+    let app = adw::Application::builder()
         .application_id("local.zterm.App")
         .build();
     app.connect_activate(|app| {
@@ -49,41 +52,75 @@ fn askpass() -> glib::ExitCode {
         }
         _ => {}
     }
-    if gtk::init().is_err() {
+    if adw::init().is_err() {
         return glib::ExitCode::FAILURE;
     }
     let is_confirm = std::env::var("SSH_ASKPASS_PROMPT").as_deref() == Ok("confirm");
-    let dialog = gtk::Dialog::builder()
+    let dialog = adw::Window::builder()
         .title("zTerm · SSH 登录确认")
         .default_width(480)
+        .resizable(false)
         .build();
-    dialog.add_button("取消", gtk::ResponseType::Cancel);
-    dialog.add_button("确认", gtk::ResponseType::Accept);
-    let area = dialog.content_area();
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    header.set_show_end_title_buttons(false);
+    header.set_show_start_title_buttons(false);
+    let cancel = gtk::Button::with_label("取消");
+    let accept = gtk::Button::with_label("确认");
+    accept.add_css_class("suggested-action");
+    header.pack_start(&cancel);
+    header.pack_end(&accept);
+    toolbar.add_top_bar(&header);
+    let area = gtk::Box::new(gtk::Orientation::Vertical, 14);
     widgets::margins(&area, 20);
-    area.set_spacing(16);
     let text = widgets::label(&prompt, "body");
     text.set_wrap(true);
     text.set_selectable(true);
     area.append(&text);
     let entry = gtk::PasswordEntry::new();
+    entry.set_show_peek_icon(true);
     if !is_confirm {
         area.append(&entry);
     }
+    toolbar.set_content(Some(&area));
+    dialog.set_content(Some(&toolbar));
     let answer = Rc::new(RefCell::new(None));
-    let saved = answer.clone();
     let main_loop = glib::MainLoop::new(None, false);
-    let finished = main_loop.clone();
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
-            *saved.borrow_mut() = Some(if is_confirm {
+    let submit = {
+        let answer = answer.clone();
+        let entry = entry.clone();
+        let dialog = dialog.downgrade();
+        move || {
+            *answer.borrow_mut() = Some(if is_confirm {
                 "yes".to_string()
             } else {
                 entry.text().to_string()
             });
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
         }
-        dialog.close();
+    };
+    {
+        let dialog = dialog.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(d) = dialog.upgrade() {
+                d.close();
+            }
+        });
+    }
+    {
+        let submit = submit.clone();
+        accept.connect_clicked(move |_| submit());
+    }
+    if !is_confirm {
+        let submit = submit.clone();
+        entry.connect_activate(move |_| submit());
+    }
+    let finished = main_loop.clone();
+    dialog.connect_close_request(move |_| {
         finished.quit();
+        glib::Propagation::Proceed
     });
     dialog.present();
     main_loop.run();

@@ -1,3 +1,18 @@
+# zterm v0.6.0
+
+正式接入 **Libadwaita 1.5（GTK4）** 现代桌面组件体系，并彻底清理全部 GTK 4.10/4.12 弃用警告（零编译警告）。
+
+## 更新内容
+- 应用框架升级为 `adw::Application`，通过 `adw::StyleManager` 自动同步明暗色系（“跟随系统外观”自动响应 GNOME 系统深浅模式）。
+- 窗口标题栏升级为 `adw::HeaderBar` + `adw::WindowTitle`；欢迎页升级为 `adw::StatusPage`；关于弹窗升级为 `adw::AboutDialog`。
+- 主窗口接入 `adw::ToastOverlay`，保存外观或终端/快捷键设置后提供轻量非打断式 Toast 反馈。
+- 终端与快捷键设置窗口全面重构为 Libadwaita 风格：`adw::Window` + `adw::ToolbarView` + `adw::ViewSwitcher` / `adw::ViewStack` + `adw::PreferencesGroup` + `adw::SpinRow` + `adw::ActionRow`。
+- 外观设置与弹窗全面淘汰弃用 API：`gtk::FontDialogButton`、`gtk::ColorDialogButton`、`gtk::DropDown`、`adw::AlertDialog`、`CssProvider::load_from_string`，实现零编译警告。
+
+## 安装与验证
+- 发布安装包：`zterm_0.6.0_amd64.deb`，面向 Ubuntu 24.04 amd64，附 `SHA256SUMS`。
+- 安装或升级：`sudo apt install ./zterm_0.6.0_amd64.deb`；启动：`zterm`。
+
 # zterm v0.5.0
 
 Rust + GTK4/VTE 正式成为主力版本，全面更名为 `zterm`（应用显示名 **zTerm**）。
